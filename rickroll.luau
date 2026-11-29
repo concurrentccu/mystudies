@@ -1,4 +1,3 @@
-
 local antitamper = {}
 
 local coregui = game:GetService("CoreGui")
