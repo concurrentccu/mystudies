@@ -20,6 +20,138 @@
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
 
+-- // Services
+local Players       = game:GetService("Players")
+local RunService    = game:GetService("RunService")
+local ScriptContext = game:GetService("ScriptContext")
+local LogService    = game:GetService("LogService")
+
+-- // Variables
+local LocalPlayer = Players.LocalPlayer
+
+-- // Utilities
+local HookedClosures  = {}
+local HookedFunctions = {}
+local BlockedRemotes  = {}
+
+local function UpdateHooked(Function) HookedFunctions[Function] = true end
+
+local DebugInfo  = nil
+local Namecall   = nil
+
+-- // Functions
+local function IsTargetClosure(Closure)
+    local Source, Line = getrenv().debug.info(Closure, "sl")
+
+    if not string.find(Source, "ReplicatedFirst.") or Line ~= 3 then
+        return false
+    end
+
+    local UpvalueA = getupvalue(Closure, 1)
+    local UpvalueB = getupvalue(Closure, 2)
+
+    if type(UpvalueA) == "number" and type(UpvalueB) == "string" then
+        return true
+    end
+
+    if type(UpvalueA) == "table" and type(UpvalueB) == "number" then
+        return true
+    end
+
+    return false
+end
+
+-- // Hook the target closures and the newly created ones every 8 secs.
+local function SpoofClosures()
+    for Index, Value in getgc(true) do
+        if type(Value) == "function" and not HookedClosures[Value] then
+            if IsTargetClosure(Value) then
+                hookfunction(Value, newcclosure(function()
+                    return
+                end))
+                HookedClosures[Value] = true
+            end
+        end
+    end
+end
+
+pcall(SpoofClosures)
+
+task.spawn(function()
+    while task.wait(8) do
+        pcall(SpoofClosures)
+    end
+end)
+
+-- // Spoof debug_info.
+do
+    DebugInfo = hookfunction(getrenv().debug.info, newcclosure(function(Function, What, ...)
+        if type(Function) == "function" and HookedFunctions[Function] then
+            if What == "s" then
+                return "ReplicatedFirst."
+            elseif What == "l" then
+                return 3
+            elseif What == "n" then
+                return ""
+            elseif What == "sl" or What == "ls" then
+                return "ReplicatedFirst.", 3
+            elseif What == "sln" or What == "slf" then
+                return "ReplicatedFirst.", 3, ""
+            end
+        end
+
+        return DebugInfo(Function, What, ...)
+    end))
+end
+
+-- // Disable anti-cheat connections.
+do
+    for _, Connection in getconnections(LogService.MessageOut) do
+        if Connection.Enabled then
+            Connection:Disable()
+        end
+    end
+
+    for _, Connection in getconnections(ScriptContext.Error) do
+        if Connection.Enabled then
+            Connection:Disable()
+        end
+    end
+end
+
+-- // Block anti-cheat remotes silently.
+do
+    BlockedRemotes["UnreliableLogEvent"] = true  -- > Client-side log reporter
+    BlockedRemotes["altEvent"]           = true  -- > Alt account detection
+
+    local MT = getrawmetatable(game)
+    Namecall = rawget(MT, "__namecall")
+
+    setreadonly(MT, false)
+
+    local NamecallHook = newcclosure(function(self, ...)
+        local Method = getnamecallmethod()
+
+        if Method == "FireServer" or Method == "InvokeServer" then
+            if typeof(self) == "Instance" and BlockedRemotes[self.Name] then
+                if Method == "FireServer" then
+                    return
+                end
+
+                return nil
+            end
+        end
+
+        return Namecall(self, ...)
+    end)
+
+    UpdateHooked(NamecallHook)
+    rawset(MT, "__namecall", NamecallHook)
+    setreadonly(MT, true)
+end
+
+warn("👌")
+
 for _, actor in pairs(getdeletedactors()) do
     run_on_actor(actor, [[
         local reporter = filtergc("table", {
