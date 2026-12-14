@@ -61,16 +61,20 @@ local function IsTargetClosure(Closure)
     return false
 end
 
--- // Hook the target closures and the newly created ones every 8 secs.
+-- // Hook the target closures once, then only scan newly created ones incrementally.
 local function SpoofClosures()
-    for Index, Value in getgc(true) do
-        if type(Value) == "function" and not HookedClosures[Value] then
-            if IsTargetClosure(Value) then
-                hookfunction(Value, newcclosure(function()
-                    return
-                end))
-                HookedClosures[Value] = true
-            end
+    local GC = getgc(true)
+
+    for Index, Value in GC do
+        if type(Value) ~= "function" or HookedClosures[Value] then
+            continue
+        end
+
+        if IsTargetClosure(Value) then
+            hookfunction(Value, newcclosure(function()
+                return
+            end))
+            HookedClosures[Value] = true
         end
     end
 end
@@ -121,8 +125,8 @@ end
 
 -- // Block anti-cheat remotes silently.
 do
-    BlockedRemotes["UnreliableLogEvent"] = true  -- > Client-side log reporter
-    BlockedRemotes["altEvent"]           = true  -- > Alt account detection
+    BlockedRemotes["UnreliableLogEvent"] = true
+    BlockedRemotes["altEvent"]           = true
 
     local MT = getrawmetatable(game)
     Namecall = rawget(MT, "__namecall")
@@ -150,7 +154,7 @@ do
     setreadonly(MT, true)
 end
 
-warn("👌")
+warn("✅")
 
 for _, actor in pairs(getdeletedactors()) do
     run_on_actor(actor, [[
