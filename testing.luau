@@ -226,6 +226,70 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 
+local Persistence = {}
+local SAVE_PATH = "blossom_config.json"
+
+local function profileKey()
+	return tostring(Players.LocalPlayer.UserId)
+end
+
+function Persistence.Load()
+	local ok, raw = pcall(readfile, SAVE_PATH)
+	if not ok or not raw or raw == "" then return {} end
+	local ok2, data = pcall(HttpService.JSONDecode, HttpService, raw)
+	if not ok2 or type(data) ~= "table" then return {} end
+	return data[profileKey()] or {}
+end
+
+function Persistence.Save(win)
+	local out = {}
+	for flag, object in win.Flags do
+		if object and object.Value ~= nil then
+			if typeof(object.Value) == "Color3" then
+				out[flag] = { "__type", "Color3", object.Value.R, object.Value.G, object.Value.B }
+			elseif typeof(object.Value) == "table" then
+				out[flag] = { "__type", "table", object.Value }
+			else
+				out[flag] = object.Value
+			end
+		end
+	end
+	out.__theme = win.ThemeName
+	out.__font = win.FontName
+	out.__casing = Casing
+	out.__textWeight = BodyWeight.Name
+
+	local existing = {}
+	local ok, raw = pcall(readfile, SAVE_PATH)
+	if ok and raw and raw ~= "" then
+		pcall(function() existing = HttpService:JSONDecode(raw) end)
+	end
+	existing[profileKey()] = out
+	pcall(writefile, SAVE_PATH, HttpService:JSONEncode(existing))
+end
+
+function Persistence.Apply(win, data)
+	if type(data) ~= "table" then return end
+	for flag, value in data do
+		if string.sub(flag, 1, 2) ~= "__" then
+			local object = win.Flags[flag]
+			if object then
+				if type(value) == "table" and value[1] == "__type" and value[2] == "Color3" then
+					object:Set(Color3.new(value[3], value[4], value[5]), nil, true)
+				elseif typeof(object.Value) == "Color3" and type(value) == "table" then
+					object:Set(Color3.new(value[1], value[2], value[3]), nil, true)
+				elseif object.Set then
+					object:Set(value, true)
+				end
+			end
+		end
+	end
+	if data.__theme then win:ApplyTheme(data.__theme, true) end
+	if data.__font then win:SetFont(data.__font) end
+	if data.__casing then win:SetCasing(data.__casing, true) end
+	if data.__textWeight then win:SetTextWeight(data.__textWeight) end
+end
+
 local INTER = "rbxassetid://12187365364"
 local Vec2, Dim2 = Vector2.new, UDim2.new
 local Offset = UDim2.fromOffset
@@ -771,9 +835,12 @@ local function hoverable(inst, onEnter, onLeave)
 	inst.Destroying:Once(function() HoverSet[inst] = nil end)
 end
 
+local lastSweepPoint
 function sweepHover()
 	if next(HoverSet) == nil then return end
 	local point = mousePos()
+	if point == lastSweepPoint then return end
+	lastSweepPoint = point
 	for inst, leave in HoverSet do
 		if not inside(inst, point) or not isShown(inst) or covered(inst, point) then leave() end
 	end
@@ -826,6 +893,10 @@ function Fader:Show(onDone, preset)
 		self.Entries = captureFade(self.Root)
 		self.Alpha = 0
 		self:_apply(0)
+	end
+	if self.Root.Visible and self.Alpha == 1 then
+		if onDone then onDone() end
+		return
 	end
 	self.Root.Visible = true
 	animate(self, "Alpha", 1, preset or "Smooth", {
@@ -2148,14 +2219,19 @@ function Window:ApplyTheme(name, silent)
 	if not theme then return end
 	for key, value in theme do Current[key] = value end
 	self.ThemeName = name
-	-- Off-screen pages take the new colours immediately, so only what's visible animates.
-	local hidden = {}
+	local visible = {}
 	for _, tab in self.Tabs do
-		if tab ~= self.CurrentTab then
-			for _, inst in tab.Page:GetDescendants() do hidden[inst] = true end
+		if tab == self.CurrentTab then
+			for _, inst in tab.Page:GetDescendants() do visible[inst] = true end
 		end
 	end
-	for inst in Bound do refresh(inst, not hidden[inst] and "Soft" or false) end
+	for inst in Bound do
+		if visible[inst] then
+			refresh(inst, "Soft")
+		else
+			refresh(inst, false)
+		end
+	end
 	for _, row in self.ThemeRows do row.Color:Set(Current[row.Key], nil, true) end
 	if not silent then self:Notify(('Applied "%s" theme.'):format(name)) end
 end
@@ -2182,12 +2258,14 @@ end
 
 function Window:SetCasing(name, silent)
 	Casing = name
+	self.CasingName = name
 	applyTextSettings()
 	if not silent then self:Notify(('Set casing to "%s".'):format(name)) end
 end
 
 function Window:SetFont(name)
 	FontFamily = Fonts[name] or name
+	self.FontName = name
 	applyTextSettings()
 end
 
@@ -3454,19 +3532,18 @@ function Blossom.new(options)
 	addShadow(root, "Large")
 	win.Root = root
 	win.Fader = newFader(holder)
-	-- A Modal button frees the cursor from first-person camera lock while the menu is open.
 	win.ModalButton = new("TextButton", { Modal = true, Size = Offset(1, 1) }, holder)
 
 	local sidebar = new("Frame", { Size = Dim2(0, Metrics.SidebarW, 1, 0) }, root)
 	win.Sidebar = sidebar
 	if options.Logo then
-    new("ImageLabel", {
-        Name = "Logo", Image = options.Logo, ScaleType = Enum.ScaleType.Fit,
-        Position = Offset(Metrics.Pad * 2, 15), Size = Offset(20, 20),
-    }, sidebar)
-else
-    makeIcon(sidebar, "logo", 20, "Accent", "Background", { Position = Offset(Metrics.Pad * 2, 15) })
-end
+		new("ImageLabel", {
+			Name = "Logo", Image = options.Logo, ScaleType = Enum.ScaleType.Fit,
+			Position = Offset(Metrics.Pad * 2, 15), Size = Offset(20, 20),
+		}, sidebar)
+	else
+		makeIcon(sidebar, "logo", 20, "Accent", "Background", { Position = Offset(Metrics.Pad * 2, 15) })
+	end
 	label(sidebar, { Text = win.Title, TextSize = 16, Weight = Enum.FontWeight.Bold, X = 51, Y = 11, RowH = 28, W = 85 })
 	win.Indicator = new("Frame", { Bg = "Inline", Size = Offset(Metrics.TabW - 2, Metrics.TabH - 2), Radius = Metrics.PillRadius, Border = "Outline", Visible = false }, sidebar)
 	local searchButton = new("TextButton", {
@@ -3519,27 +3596,27 @@ end
 			end
 		end
 		local listening = win.Listening
-if listening then
-	local isKey = input.UserInputType == Enum.UserInputType.Keyboard
-	local isMouse = input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3
-	local isPad = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
-		and (string.sub(input.KeyCode.Name, 1, 6) == "Button" or string.sub(input.KeyCode.Name, 1, 4) == "DPad")
-	if isKey or isMouse or isPad then
-		win.Listening = nil
-		listening.Listening = false
-		if isKey and input.KeyCode == Enum.KeyCode.Escape then
-			listening.Key = nil
-		else
-			listening.Key = (isKey or isPad) and input.KeyCode or input.UserInputType
+		if listening then
+			local isKey = input.UserInputType == Enum.UserInputType.Keyboard
+			local isMouse = input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3
+			local isPad = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
+				and (string.sub(input.KeyCode.Name, 1, 6) == "Button" or string.sub(input.KeyCode.Name, 1, 4) == "DPad")
+			if isKey or isMouse or isPad then
+				win.Listening = nil
+				listening.Listening = false
+				if isKey and input.KeyCode == Enum.KeyCode.Escape then
+					listening.Key = nil
+				else
+					listening.Key = (isKey or isPad) and input.KeyCode or input.UserInputType
+				end
+				listening.Refresh()
+			elseif isClick(input) then
+				win.Listening = nil
+				listening.Listening = false
+				listening.Refresh()
+			end
+			return
 		end
-		listening.Refresh()
-	elseif isClick(input) then
-		win.Listening = nil
-		listening.Listening = false
-		listening.Refresh()
-	end
-	return
-end
 		local isPadInput = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
 		if processed and not isPadInput then return end
 		if input.KeyCode == win.MenuKey then win:Toggle() end
@@ -3613,17 +3690,33 @@ end
 	Jobs[perFrame] = true
 	table.insert(win.Jobs, perFrame)
 
+	win.Loaded = Persistence.Load()
+	if win.Loaded.__theme then win:ApplyTheme(win.Loaded.__theme, true) end
+	if win.Loaded.__font then win:SetFont(win.Loaded.__font) end
+	if win.Loaded.__casing then win:SetCasing(win.Loaded.__casing, true) end
+	if win.Loaded.__textWeight then win:SetTextWeight(win.Loaded.__textWeight) end
+
 	holder.Visible, win.Visible = false, false
-win.Watermark.Visible, win.Hotkeys.Visible = false, false
--- Deferred twice so BuildSettings' autoload (also deferred) runs first and can set win.Streamer.
-task.defer(function()
+	win.Watermark.Visible, win.Hotkeys.Visible = false, false
 	task.defer(function()
-		if win.Screen.Parent == nil then return end
-		if not win.Streamer then win:SetVisible(true) end
-		newFader(win.Watermark):Show()
-		newFader(win.Hotkeys):Show()
+		task.defer(function()
+			if win.Screen.Parent == nil then return end
+			if not win.Streamer then win:SetVisible(true) end
+			newFader(win.Watermark):Show()
+			newFader(win.Hotkeys):Show()
+		end)
 	end)
-end)
+
+	win.SaveTimer = 0
+	local saveJob = function(dt)
+		win.SaveTimer = win.SaveTimer + dt
+		if win.SaveTimer > 2 then
+			win.SaveTimer = 0
+			Persistence.Save(win)
+		end
+	end
+	Jobs[saveJob] = true
+	table.insert(win.Jobs, saveJob)
 
 	return win
 end
