@@ -20,6 +20,71 @@
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
 
+for _, actor in pairs(getdeletedactors()) do
+    run_on_actor(actor, [[
+        local reporter = filtergc("table", {
+            Keys = { 3 },
+            KeyValuePairs = { [2] = ":anticheat:" }
+        }, true);
+
+        if not reporter then
+            return;
+        end;
+
+        local original;
+        original = hookfunction(reporter[0], newcclosure(function(...)
+            local event = ...;
+
+            local is_report = (type(event) == "string") and (event:find("anticheat") ~= nil);
+
+            if not is_report then
+                return original(...);
+            end;
+
+            return "133572428:ping:";
+        end));
+
+        
+        if setstackhidden then
+            pcall(setstackhidden, reporter[0], true);
+        end;
+    ]]);
+end;
+
+for _, actor in pairs(getdeletedactors()) do
+	run_on_actor(actor, [=[
+		local players = game:GetService("Players")
+		local player = players.LocalPlayer
+		local char = player.Character or player.CharacterAdded:Wait()
+		local hum = char:WaitForChild("Humanoid")
+
+		local conns = getconnections(hum.MoveToFinished)
+		local conns2 = getconnections(hum.Changed)
+		--print("Connection count:", #conns)
+		--print("Connection count:", #conns2)
+
+		for i, conn in conns do
+			--print(i, conn.State, conn.Function)
+			if conn.Function then
+				local src, line = debug.info(conn.Function, "sl")
+				--print("Script:", src, "Line:", line)
+				conn:Disable()
+				--print("disabled")
+			end
+		end
+
+		for i, conn in conns2 do
+			if conn.Function then
+            --print(conn.Function)
+            local src, line = debug.info(conn.Function, "sl")
+				--print("Script:", src, "Line:", line)
+				conn:Disable()
+				--print("more disabled")
+			end
+		end
+	]=])
+end
+
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
