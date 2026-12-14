@@ -20,6 +20,11 @@
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
 
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+
 -- // Services
 local Players       = game:GetService("Players")
 local RunService    = game:GetService("RunService")
@@ -221,11 +226,6 @@ for _, actor in pairs(getdeletedactors()) do
 	]=])
 end
 
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
-
 local Persistence = {}
 local SAVE_PATH = "blossom_config.json"
 
@@ -233,61 +233,38 @@ local function profileKey()
 	return tostring(Players.LocalPlayer.UserId)
 end
 
+local function readAll()
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(SAVE_PATH)) end)
+	return (ok and type(data) == "table") and data or {}
+end
+
 function Persistence.Load()
-	local ok, raw = pcall(readfile, SAVE_PATH)
-	if not ok or not raw or raw == "" then return {} end
-	local ok2, data = pcall(HttpService.JSONDecode, HttpService, raw)
-	if not ok2 or type(data) ~= "table" then return {} end
-	return data[profileKey()] or {}
+	local data = readAll()[profileKey()]
+	return type(data) == "table" and data or {}
 end
 
+-- Autosave. Uses the same per-element encoding as named configs, so both restore identically.
 function Persistence.Save(win)
+	if typeof(writefile) ~= "function" then return end
 	local out = {}
+	-- Values for elements that haven't been created (or restored) yet are carried over.
+	for flag, value in win.Loaded do out[flag] = value end
 	for flag, object in win.Flags do
-		if object and object.Value ~= nil then
-			if typeof(object.Value) == "Color3" then
-				out[flag] = { "__type", "Color3", object.Value.R, object.Value.G, object.Value.B }
-			elseif typeof(object.Value) == "table" then
-				out[flag] = { "__type", "table", object.Value }
-			else
-				out[flag] = object.Value
-			end
+		if win.Loaded[flag] == nil then
+			local value = win:_encodeFlag(object)
+			if value ~= nil then out[flag] = value end
 		end
 	end
-	out.__theme = win.ThemeName
-	out.__font = win.FontName
-	out.__casing = Casing
-	out.__textWeight = BodyWeight.Name
+	out.__theme, out.__font = win.ThemeName, win.FontName
+	out.__casing, out.__textWeight = win.CasingName, win.WeightName
 
-	local existing = {}
-	local ok, raw = pcall(readfile, SAVE_PATH)
-	if ok and raw and raw ~= "" then
-		pcall(function() existing = HttpService:JSONDecode(raw) end)
+	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, out)
+	if not ok or encoded == win.LastSaved then return end
+	local all = readAll()
+	all[profileKey()] = out
+	if pcall(function() writefile(SAVE_PATH, HttpService:JSONEncode(all)) end) then
+		win.LastSaved = encoded
 	end
-	existing[profileKey()] = out
-	pcall(writefile, SAVE_PATH, HttpService:JSONEncode(existing))
-end
-
-function Persistence.Apply(win, data)
-	if type(data) ~= "table" then return end
-	for flag, value in data do
-		if string.sub(flag, 1, 2) ~= "__" then
-			local object = win.Flags[flag]
-			if object then
-				if type(value) == "table" and value[1] == "__type" and value[2] == "Color3" then
-					object:Set(Color3.new(value[3], value[4], value[5]), nil, true)
-				elseif typeof(object.Value) == "Color3" and type(value) == "table" then
-					object:Set(Color3.new(value[1], value[2], value[3]), nil, true)
-				elseif object.Set then
-					object:Set(value, true)
-				end
-			end
-		end
-	end
-	if data.__theme then win:ApplyTheme(data.__theme, true) end
-	if data.__font then win:SetFont(data.__font) end
-	if data.__casing then win:SetCasing(data.__casing, true) end
-	if data.__textWeight then win:SetTextWeight(data.__textWeight) end
 end
 
 local INTER = "rbxassetid://12187365364"
@@ -333,7 +310,7 @@ local Themes = {
 	Obsidian = {
 		Background = RGB(16, 16, 18), Tab = RGB(12, 11, 14), Outline = RGB(44, 42, 52), Inline = RGB(24, 24, 29),
 		Text = RGB(234, 232, 244), InactiveText = RGB(118, 114, 134), Accent = RGB(159, 109, 255), Element = RGB(24, 23, 31),
-		Gradient = RGB(166, 164, 175), Shadow = RGB(0, 0, 0), HoveredElement = RGB(236, 240, 248),
+		Gradient = RGB(166, 164, 175), Shadow = RGB(0, 0, 0), HoveredElement = RGB(42, 40, 54),
 	},
 	["Sakura Drift"] = {
 		Background = RGB(38, 28, 34), Tab = RGB(32, 23, 29), Outline = RGB(70, 50, 62), Inline = RGB(48, 35, 43),
@@ -358,7 +335,7 @@ local Themes = {
 	Porcelain = {
 		Background = RGB(250, 248, 244), Tab = RGB(236, 234, 230), Outline = RGB(214, 212, 208), Inline = RGB(255, 255, 255),
 		Text = RGB(44, 46, 54), InactiveText = RGB(140, 142, 150), Accent = RGB(133, 176, 255), Element = RGB(255, 255, 255),
-		Gradient = RGB(214, 218, 226), Shadow = RGB(120, 120, 120), HoveredElement = RGB(255, 255, 255),
+		Gradient = RGB(214, 218, 226), Shadow = RGB(120, 120, 120), HoveredElement = RGB(232, 235, 242),
 	},
 	Graphite = {
 		Background = RGB(32, 30, 30), Tab = RGB(40, 40, 40), Outline = RGB(58, 60, 62), Inline = RGB(42, 45, 46),
@@ -524,7 +501,12 @@ local function ensureLoop()
 	if FrameConnection then return end
 	FrameConnection = RunService.RenderStepped:Connect(function(dt)
 		stepAnimator(dt)
-		for job in Jobs do job(dt) end
+		-- Jobs can add or remove jobs, and one that errors must not stop the others.
+		local running = {}
+		for job in Jobs do table.insert(running, job) end
+		for _, job in running do
+			if Jobs[job] then task.spawn(job, dt) end
+		end
 		sweepHover()
 	end)
 end
@@ -543,7 +525,7 @@ end
 local function forget(inst)
 	local bindings = Bound[inst]
 	if bindings then
-		for prop, source in bindings do
+		for _, source in bindings do
 			if type(source) == "string" then
 				local set = ByKey[source]
 				if set then set[inst] = nil end
@@ -560,11 +542,22 @@ local function bind(inst, prop, source)
 		Bound[inst] = bindings
 		inst.Destroying:Once(function() forget(inst) end)
 	end
+	-- Rebinding must drop the old theme key, or editing that colour overwrites the new binding.
+	local previous = bindings[prop]
+	if type(previous) == "string" then
+		local set = ByKey[previous]
+		local props = set and set[inst]
+		if props then
+			props[prop] = nil
+			if next(props) == nil then set[inst] = nil end
+		end
+	end
 	bindings[prop] = source
 	if type(source) == "string" then
 		local set = ByKey[source]
 		if not set then set = {}; ByKey[source] = set end
-		set[inst] = prop
+		set[inst] = set[inst] or {}
+		set[inst][prop] = true
 	else
 		Dynamic[inst] = true
 	end
@@ -765,11 +758,22 @@ local function inside(frame, point, margin)
 	return point.X >= p.X - margin and point.X <= p.X + s.X + margin and point.Y >= p.Y - margin and point.Y <= p.Y + s.Y + margin
 end
 
+-- A finger isn't the mouse: follow the touch that started the gesture.
+local function pointOf(input)
+	if input and input.UserInputType == Enum.UserInputType.Touch then
+		return Vec2(input.Position.X, input.Position.Y)
+	end
+	return mousePos()
+end
+
+local Drags = {}
+
 -- Polls once per rendered frame, so dragging costs one update per frame however fast the mouse reports.
-local function beginDrag(onMove, onEnd, onFrame)
+local function beginDrag(onMove, onEnd, onFrame, source)
+	local touch = source and source.UserInputType == Enum.UserInputType.Touch and source or nil
 	local last
 	local function job(dt)
-		local point = mousePos()
+		local point = pointOf(touch)
 		if not last or point ~= last then
 			last = point
 			if onMove then onMove(point) end
@@ -779,14 +783,18 @@ local function beginDrag(onMove, onEnd, onFrame)
 	Jobs[job] = true
 	local ended
 	ended = UserInputService.InputEnded:Connect(function(input)
-		if isClick(input) then
+		local released
+		if touch then released = input == touch else released = isClick(input) end
+		if released then
 			ended:Disconnect()
+			Drags[ended] = nil
 			Jobs[job] = nil
-			local point = mousePos()
+			local point = pointOf(touch)
 			if onMove and point ~= last then onMove(point) end
 			if onEnd then onEnd(point) end
 		end
 	end)
+	Drags[ended] = true
 end
 
 -- Roblox skips MouseLeave on fast movement and fires MouseEnter for covered objects, so hover
@@ -890,14 +898,15 @@ end
 
 function Fader:Show(onDone, preset)
 	if not self.Entries then
+		if self.Root.Visible and self.Alpha == 1 then
+			if onDone then onDone() end
+			return
+		end
 		self.Entries = captureFade(self.Root)
 		self.Alpha = 0
 		self:_apply(0)
 	end
-	if self.Root.Visible and self.Alpha == 1 then
-		if onDone then onDone() end
-		return
-	end
+	-- Always retarget: a Hide queued this same frame has to be cancelled.
 	self.Root.Visible = true
 	animate(self, "Alpha", 1, preset or "Smooth", {
 		Step = function(value) self:_apply(value) end,
@@ -1172,7 +1181,7 @@ function Section:Layout(animated)
 	self.CardH = y + Metrics.Pad
 	self.TotalH = self.HeaderH + self.CardH
 	place(self.Card, "Size", Dim2(1, -2, 0, self.CardH - 2), animated)
-	if not self.Dragging then place(self.Root, "Size", Dim2(1, 0, 0, self.TotalH), animated) end
+	if not self.Dragging and not self.Dropping then place(self.Root, "Size", Dim2(1, 0, 0, self.TotalH), animated) end
 	if self.Column then self.Column:Layout(animated) end
 end
 
@@ -1206,7 +1215,7 @@ end
 local function attachKeybind(section, item, options)
 	local win = section.Window
 	local object = {
-		Key = options.Key, Mode = options.Mode or "Toggle", Listening = false,
+		Key = options.Key, Value = options.Key, Mode = options.Mode or "Toggle", Listening = false,
 		OnPress = options.OnPress, OnRelease = options.OnRelease, Name = options.Name,
 	}
 	local chip, text = makeChip(item.Frame, keyName(object.Key))
@@ -1222,6 +1231,7 @@ local function attachKeybind(section, item, options)
 		return Current.InactiveText
 	end)
 	function object.Refresh()
+		object.Value = object.Key
 		setText(text, object.Listening and "..." or keyName(object.Key))
 		refresh(text)
 		if object.OnKeyChanged then object.OnKeyChanged() end
@@ -1254,7 +1264,11 @@ local function attachColor(section, item, options)
 	addSlot(item, swatch, Metrics.Swatch, Metrics.Swatch, Metrics.Gap + 2)
 	color.Swatch = swatch
 	function color:Set(value, alpha, silent)
+		-- Also accept the common :Set(value, silent) form.
+		if type(alpha) == "boolean" then alpha, silent = nil, alpha end
 		color.Value = value
+		-- A real change (not an animation frame) replaces the saved colour.
+		if not color.Stepping then color.Still = nil end
 		if alpha ~= nil then color.Alpha = alpha end
 		swatch.BackgroundColor3 = value
 		if win.Picker.Target == color and not win.Picker.Dragging then win.Picker.Sync() end
@@ -1299,6 +1313,18 @@ local function addInlineControls(section, item, options, name)
     return keybind, color
 end
 
+local function addFlag(win, flag, object)
+	win.Flags[flag] = object
+	if win.Loaded[flag] == nil then return end
+	-- Deferred so the script already holds the element when its callback runs.
+	task.defer(function()
+		local saved = win.Loaded[flag]
+		if saved == nil or win.Destroyed then return end
+		win.Loaded[flag] = nil
+		win:_decodeFlag(object, saved)
+	end)
+end
+
 -- Every element joins configs automatically under Tab/Section/Name unless NoSave is set.
 local function register(section, object, options, item)
 	local win = section.Window
@@ -1310,12 +1336,13 @@ local function register(section, object, options, item)
 		count += 1
 		flag = base .. "#" .. count
 	end
-	win.Flags[flag] = object
 	object.Flag = flag
+	addFlag(win, flag, object)
 	return flag
 end
 
 function Section:Toggle(options)
+	options = table.clone(options)
 	local win, name = self.Window, options.Name
 	local item = self:_item(Metrics.Row, "Toggle", name)
 	local toggle = { Value = options.Default == true, Item = item, Callback = options.Callback }
@@ -1372,55 +1399,70 @@ function Section:Toggle(options)
 	options.KeybindName = hotkeyName
 	toggle.Keybind, toggle.Color = addInlineControls(self, item, options, hotkeyName)
 	if toggle.Keybind then
-    local customPress = toggle.Keybind.OnPress
-    local customRelease = toggle.Keybind.OnRelease
+		local customPress = toggle.Keybind.OnPress
+		local customRelease = toggle.Keybind.OnRelease
+		local pressed = false
 
-    toggle.Keybind.OnPress = function()
-        if customPress then
-            if toggle.Value then
-                customPress()
-            end
-            return
-        end
+		toggle.Keybind.OnPress = function()
+			if customPress then
+				if toggle.Value then
+					pressed = true
+					customPress()
+				end
+				return
+			end
 
-        if toggle.Keybind.Mode == "Hold" then
-            toggle:Set(true)
-        else
-            toggle:Set(not toggle.Value)
-        end
-    end
+			if toggle.Keybind.Mode == "Hold" then
+				toggle:Set(true)
+			else
+				toggle:Set(not toggle.Value)
+			end
+			pressed = toggle.Value
+		end
 
-    toggle.Keybind.OnRelease = function()
-        if customRelease then
-            if toggle.Value then
-                customRelease()
-            end
-            return
-        end
+		toggle.Keybind.OnRelease = function()
+			local wasPressed = pressed
+			pressed = false
+			if customRelease then
+				if wasPressed then customRelease() end
+			elseif not customPress and toggle.Keybind.Mode == "Hold" then
+				toggle:Set(false)
+			end
+		end
 
-        if toggle.Keybind.Mode == "Hold" then
-            toggle:Set(false)
-        end
-    end
-
-    toggle.Keybind.OnKeyChanged = syncHotkey
-end
+		toggle.Keybind.OnKeyChanged = syncHotkey
+	end
 	render(false)
 	syncHotkey()
 	local flag = register(self, toggle, options, item)
-	if flag and toggle.Keybind then win.Flags[flag .. "/Key"] = toggle.Keybind end
-	if flag and toggle.Color then win.Flags[flag .. "/Color"] = toggle.Color end
+	if flag and toggle.Keybind then addFlag(win, flag .. "/Key", toggle.Keybind) end
+	if flag and toggle.Color then addFlag(win, flag .. "/Color", toggle.Color) end
 	return toggle
 end
 
 function Section:Label(options)
+	local win = self.Window
 	local name = options.Name or options.Text
 	local item = self:_item(Metrics.Row, "Label", name, false)
 	local text = label(item.Frame, { Text = name, Truncate = Enum.TextTruncate.AtEnd })
 	item.Label = text
-	local object = { Item = item, Instance = text }
-	function object:Set(value) setText(text, value) end
+	local object = { Item = item, Instance = text, Value = name }
+	function object:Set(value)
+		object.Value = value
+		setText(text, value)
+	end
 	object.Keybind, object.Color = addInlineControls(self, item, options, name)
+	if not options.NoSave then
+		local base = options.Flag or (self.Tab.Name .. "/" .. self.Name .. "/" .. tostring(name))
+		for suffix, control in { Key = object.Keybind, Color = object.Color } do
+			local flag, count = base .. "/" .. suffix, 1
+			while win.Flags[flag] do
+				count += 1
+				flag = base .. "#" .. count .. "/" .. suffix
+			end
+			addFlag(win, flag, control)
+		end
+	end
 	return object
 end
 
@@ -1433,7 +1475,10 @@ end
 function Section:Keybind(options)
 	local item = self:_item(Metrics.Row, "Keybind", options.Name)
 	item.Label = label(item.Frame, { Text = options.Name, Truncate = Enum.TextTruncate.AtEnd })
-	local object = attachKeybind(self, item, { Key = options.Default, Mode = options.Mode, Name = options.Name, OnPress = options.Callback })
+	local object = attachKeybind(self, item, {
+		Key = options.Default, Mode = options.Mode, Name = options.Name,
+		OnPress = options.Callback, OnRelease = options.OnRelease,
+	})
 	object.Item = item
 	register(self, object, options, item)
 	return object
@@ -1503,6 +1548,7 @@ function Section:Slider(options)
 
 	function slider:Set(value, silent, animated)
 		local step = 10 ^ -decimals
+		value = tonumber(value) or slider.Value
 		value = math.clamp(floor(value / step + 0.5) * step, minimum, maximum)
 		local changed = value ~= slider.Value
 		slider.Value = value
@@ -1518,8 +1564,8 @@ function Section:Slider(options)
 	end
 	hit.InputBegan:Connect(function(input)
 		if not isClick(input) then return end
-		fromMouse(mousePos())
-		beginDrag(fromMouse)
+		fromMouse(pointOf(input))
+		beginDrag(fromMouse, nil, nil, input)
 	end)
 
 	table.insert(self.Window.ResizeJobs, function() render(false) end)
@@ -1548,7 +1594,14 @@ function Section:RangeSlider(options)
 	local track, fill, hit = makeTrack(item.Frame)
 	local lowKnob, highKnob = makeKnob(track), makeKnob(track)
 
-	local function alphaOf(value) return (value - minimum) / (maximum - minimum) end
+	local function alphaOf(value)
+		return maximum == minimum and 0 or (value - minimum) / (maximum - minimum)
+	end
+
+	local function snapped(value)
+		local step = 10 ^ -decimals
+		return math.clamp(floor(value / step + 0.5) * step, minimum, maximum)
+	end
 
 	local function render(animated)
 		local width = trackWidth(self.Window)
@@ -1560,16 +1613,15 @@ function Section:RangeSlider(options)
 	end
 
 	function range:Set(value, silent, animated)
-		range.Value = { math.min(value[1], value[2]), math.max(value[1], value[2]) }
-		setText(lowText, formatNumber(range.Value[1], decimals) .. suffix)
-		setText(highText, formatNumber(range.Value[2], decimals) .. suffix)
+		local low = snapped(tonumber(value[1]) or minimum)
+		local high = snapped(tonumber(value[2]) or maximum)
+		if low > high then low, high = high, low end
+		local changed = low ~= range.Value[1] or high ~= range.Value[2]
+		range.Value = { low, high }
+		setText(lowText, formatNumber(low, decimals) .. suffix)
+		setText(highText, formatNumber(high, decimals) .. suffix)
 		render(animated ~= false)
-		if not silent then fire(range.Callback, range.Value) end
-	end
-
-	local function snapped(value)
-		local step = 10 ^ -decimals
-		return math.clamp(floor(value / step + 0.5) * step, minimum, maximum)
+		if changed and not silent then fire(range.Callback, range.Value) end
 	end
 
 	makeEditable(lowChip, lowText, function() return formatNumber(range.Value[1], decimals) end, function(number)
@@ -1579,12 +1631,18 @@ function Section:RangeSlider(options)
 		range:Set({ range.Value[1], math.max(snapped(number), range.Value[1]) })
 	end, applyHigh, fitHigh)
 
-	local active = 1
+	local active
 	local function valueAt(point)
 		return snapped(minimum + (maximum - minimum) * alphaAt(track, point))
 	end
 	local function fromMouse(point)
 		local value, nextValue = valueAt(point), { range.Value[1], range.Value[2] }
+		-- With both knobs stacked, the drag direction decides which one moves.
+		if not active then
+			if value > nextValue[2] then active = 2
+			elseif value < nextValue[1] then active = 1
+			else return end
+		end
 		if active == 1 then
 			nextValue[1] = math.min(value, nextValue[2])
 		else
@@ -1594,11 +1652,15 @@ function Section:RangeSlider(options)
 	end
 	hit.InputBegan:Connect(function(input)
 		if not isClick(input) then return end
-		local point = mousePos()
+		local point = pointOf(input)
 		local value = valueAt(point)
-		active = math.abs(value - range.Value[1]) <= math.abs(value - range.Value[2]) and 1 or 2
+		if range.Value[1] == range.Value[2] then
+			active = nil
+		else
+			active = math.abs(value - range.Value[1]) <= math.abs(value - range.Value[2]) and 1 or 2
+		end
 		fromMouse(point)
-		beginDrag(fromMouse)
+		beginDrag(fromMouse, nil, nil, input)
 	end)
 
 	table.insert(self.Window.ResizeJobs, function() render(false) end)
@@ -1613,9 +1675,17 @@ local function buildDropdown(win, parent, options)
 		Options = options.Options or {}, Multi = options.Multi == true, Open = false,
 		Value = options.Multi and {} or options.Default, Callback = options.Callback,
 	}
-	if options.Multi and options.Default then
-		for _, value in options.Default do dropdown.Value[value] = true end
+	-- Takes a list of options, a single option, or a { option = true } set.
+	local function selectionSet(value)
+		local set = {}
+		if value == nil then return set end
+		if type(value) ~= "table" then return { [value] = true } end
+		for key, option in value do
+			if type(key) == "number" then set[option] = true elseif option then set[key] = true end
+		end
+		return set
 	end
+	if dropdown.Multi then dropdown.Value = selectionSet(options.Default) end
 
 	local input = new("TextButton", {
 		Position = Offset(1, (options.Y or 0) + 1), Size = Dim2(1, -2, 0, Metrics.InputH - 2), Radius = Metrics.Radius, BackgroundTransparency = 0,
@@ -1777,8 +1847,7 @@ local function buildDropdown(win, parent, options)
 
 	function dropdown:Set(newValue, silent)
 		if dropdown.Multi then
-			dropdown.Value = {}
-			for _, option in newValue do dropdown.Value[option] = true end
+			dropdown.Value = selectionSet(newValue)
 		else
 			dropdown.Value = newValue
 		end
@@ -1806,6 +1875,7 @@ local function buildDropdown(win, parent, options)
 end
 
 function Section:Dropdown(options)
+	options = table.clone(options)
 	local item = self:_item(Metrics.DropdownH, "Dropdown", options.Name)
 	label(item.Frame, { Text = options.Name, Truncate = Enum.TextTruncate.AtEnd })
 	options.Y = Metrics.DropdownH - Metrics.InputH
@@ -1839,6 +1909,7 @@ function Section:Textbox(options)
 	bind(box, "PlaceholderColor3", "InactiveText")
 	local object = { Item = item, Instance = box, Value = box.Text, Callback = options.Callback }
 	function object:Set(text, silent)
+		text = text == nil and "" or tostring(text)
 		box.Text = text
 		object.Value = text
 		if not silent then fire(object.Callback, text) end
@@ -1886,6 +1957,7 @@ function Section:Listbox(options)
 	function listbox:SetOptions(optionsList)
 		for _, row in rows do row.Button:Destroy() end
 		rows, listbox.Options = {}, optionsList
+		if listbox.Value ~= nil and not table.find(optionsList, listbox.Value) then listbox.Value = nil end
 		for index, option in optionsList do
 			local row = { Option = option }
 			row.Button = new("TextButton", {
@@ -1944,6 +2016,8 @@ function Section:_beginDrag()
 	local function lift()
 		lifted = true
 		self.Dragging = true
+		-- Touch scrolling moves the canvas directly, so resync before auto-scrolling.
+		for _, column in self.Tab.Columns do column.Target = column.Scroll.CanvasPosition.Y end
 		win:CloseFloating()
 		local absolute, size = self.Root.AbsolutePosition, self.Root.AbsoluteSize
 		local layer = toLayer(absolute)
@@ -2020,7 +2094,8 @@ end
 
 function Tab:Section(options)
 	local win = self.Window
-	local column = self.Columns[options.Side or 1]
+	local column = self.Columns[options.Side == 2 and 2 or 1]
+	local sectionName = options.Name or "Section"
 	local headerH = options.Description and Metrics.HeaderDescH or Metrics.HeaderH
 	local root = new("Frame", { Name = options.Name, Size = Dim2(1, 0, 0, headerH) }, column.Scroll)
 	local header = new("TextButton", { Size = Dim2(1, 0, 0, headerH - 8) }, root)
@@ -2040,7 +2115,7 @@ function Tab:Section(options)
 	bind(stroke, "Color", function() return section and section.Dragging and Current.Accent or Current.Outline end)
 	local body = new("Frame", { Position = Offset(Metrics.Pad - 1, -1), Size = Dim2(1, -(Metrics.Pad - 1) * 2, 1, 2) }, card)
 	section = setmetatable({
-		Window = win, Tab = self, Column = column, Name = options.Name, Root = root, Card = card, Body = body,
+		Window = win, Tab = self, Column = column, Name = sectionName, Root = root, Card = card, Body = body,
 		Items = {}, HeaderH = headerH, TotalH = headerH, CardH = 0, Y = 0, Dragging = false, Dropping = false, Title = title,
 	}, Section)
 	table.insert(column.Sections, section)
@@ -2080,7 +2155,7 @@ function Window:Tab(options)
 	self.SidebarAfterCategory, self.SidebarHasTabs = false, true
 	self.SidebarY = y
 
-	local tab = setmetatable({ Window = self, Name = options.Name, Y = y - Metrics.TabH / 2 }, Tab)
+	local tab = setmetatable({ Window = self, Name = options.Name or "Tab", Y = y - Metrics.TabH / 2 }, Tab)
 	local button = new("TextButton", { Position = Offset(Metrics.Pad, tab.Y), Size = Offset(Metrics.TabW, Metrics.TabH), ZIndex = 2 }, self.Sidebar)
 	tab.Button = button
 	local hovering = false
@@ -2121,6 +2196,9 @@ function Window:Tab(options)
 	button.MouseButton1Click:Connect(function() self:SelectTab(tab) end)
 	table.insert(self.Tabs, tab)
 	if not self.CurrentTab then self:SelectTab(tab, true) end
+	-- Grow the window rather than letting tabs run into the search box.
+	local minHeight = self:_minHeight()
+	if self.Height < minHeight then self:_applySize(self.Width, minHeight) end
 	return tab
 end
 
@@ -2179,6 +2257,7 @@ function Window:SetHotkeyActive(object, active)
 end
 
 function Window:Notify(options)
+	if self.Destroyed then return end
 	if type(options) == "string" then options = { Text = options } end
 	local frame = new("Frame", { Bg = "Background", Size = Offset(60, 28), Radius = Metrics.FloatRadius, Border = "Outline", Visible = false }, self.Notifications)
 	makeIcon(frame, options.Icon or "check", 14, function() return RGB(112, 205, 132) end, "Background", { Position = Offset(8, 7) })
@@ -2249,7 +2328,9 @@ function Window:_flushThemeColors(dt)
 	for key in self.PendingThemeKeys do
 		local set = ByKey[key]
 		if set then
-			for inst, prop in set do snap(inst, prop, Current[key]) end
+			for inst, props in set do
+				for prop in props do snap(inst, prop, Current[key]) end
+			end
 		end
 		self.PendingThemeKeys[key] = nil
 	end
@@ -2257,6 +2338,7 @@ function Window:_flushThemeColors(dt)
 end
 
 function Window:SetCasing(name, silent)
+	if not table.find(Casings, name) then return end
 	Casing = name
 	self.CasingName = name
 	applyTextSettings()
@@ -2264,14 +2346,25 @@ function Window:SetCasing(name, silent)
 end
 
 function Window:SetFont(name)
+	if type(name) ~= "string" then return end
 	FontFamily = Fonts[name] or name
 	self.FontName = name
 	applyTextSettings()
 end
 
 function Window:SetTextWeight(name)
+	if not table.find(WeightOrder, name) then return end
 	BodyWeight = Enum.FontWeight[name]
+	self.WeightName = name
 	applyTextSettings()
+end
+
+function Window:_stopListening()
+	local listening = self.Listening
+	if not listening then return end
+	self.Listening = nil
+	listening.Listening = false
+	listening.Refresh()
 end
 
 function Window:CloseFloating()
@@ -2420,14 +2513,14 @@ end
 function Window:_makeDraggable(handle, target, allowed)
 	handle.InputBegan:Connect(function(input)
 		if not isClick(input) then return end
-		local start, origin = mousePos(), target.Position
+		local start, origin = pointOf(input), target.Position
 		if allowed and not allowed(start) then return end
 		beginDrag(function(point)
 			local delta = point - start
 			if delta.Magnitude < 1 and not self.Moved[target] then return end
 			self.Moved[target] = true
 			animate(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y), "Follow")
-		end)
+		end, nil, nil, input)
 	end)
 end
 
@@ -2607,8 +2700,8 @@ function Window:_buildPicker()
 		hit.InputBegan:Connect(function(input)
 			if not isClick(input) then return end
 			picker.Dragging = true
-			update(mousePos())
-			beginDrag(update, function() picker.Dragging = false end)
+			update(pointOf(input))
+			beginDrag(update, function() picker.Dragging = false end, nil, input)
 		end)
 	end
 	dragArea(sv, svKnob, function(point)
@@ -2785,9 +2878,15 @@ function Window:CloseSearch()
 end
 
 function Window:SetVisible(visible)
+	self.VisibilityChosen = true
 	if self.Visible == visible then return end
 	self.Visible = visible
 	self:CloseFloating()
+	if not visible then
+		self:_stopListening()
+		self:CloseSearch()
+	end
+	self.DragLayer.Visible = visible
 	self.ModalButton.Visible = visible
 	if not self.Scale.Parent then
 		if not visible then self.Scale.Scale = 1 end
@@ -2814,86 +2913,138 @@ end
 local ConfigMemory = {}
 local function configPath(name) return "Blossom/" .. name .. ".json" end
 
+local function cleanName(name)
+	local safe = string.gsub(tostring(name), '[\\/:*?"<>|%c]', "")
+	return (string.gsub(safe, "^%s*(.-)%s*$", "%1"))
+end
+
+local function ensureFolder()
+	if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder("Blossom") then
+		makefolder("Blossom")
+	end
+end
+
+function Window:_encodeFlag(object)
+	if object.Swatch then
+		local shown = object.Value
+		if object.Animation ~= "None" then
+			object.Still = object.Still or shown
+			shown = object.Still
+		else
+			object.Still = nil
+		end
+		return { Color = shown:ToHex(), Alpha = object.Alpha, Animation = object.Animation }
+	elseif object.Chip then
+		return { Key = object.Key and object.Key.Name or false, Mode = object.Mode }
+	elseif object.Multi then
+		local list = {}
+		for option, enabled in object.Value do
+			if enabled then table.insert(list, option) end
+		end
+		table.sort(list, function(a, b) return tostring(a) < tostring(b) end)
+		return list
+	elseif object.Keybind and object.Keybind.Held and object.Keybind.Mode == "Hold" then
+		-- A toggle that is only on because its key is held isn't a saved setting.
+		return false
+	end
+	return object.Value
+end
+
+local function toKey(name)
+	if not name then return nil end
+	local ok, key = pcall(function()
+		if string.sub(name, 1, 11) == "MouseButton" then return Enum.UserInputType[name] end
+		return Enum.KeyCode[name]
+	end)
+	return ok and key or nil
+end
+
+function Window:_decodeFlag(object, value)
+	-- One bad entry must not stop the rest of a config from loading.
+	local ok, problem = pcall(function()
+		if object.Swatch then
+			object.Animation = value.Animation or "None"
+			object:Set(Color3.fromHex(value.Color), value.Alpha)
+		elseif object.Chip then
+			object.Mode = value.Mode or object.Mode
+			object:Set(toKey(value.Key))
+		else
+			object:Set(value)
+		end
+	end)
+	if not ok then warn("[Blossom] couldn't restore " .. tostring(object.Flag) .. ": " .. tostring(problem)) end
+end
+
 function Window:_serialize()
 	local data = {}
 	for flag, object in self.Flags do
-		local value = object.Value
-		if object.Swatch then
-			value = { Color = object.Value:ToHex(), Alpha = object.Alpha }
-		elseif object.Chip then
-			value = { Key = object.Key and object.Key.Name or false, Mode = object.Mode }
-		elseif object.Multi then
-			local list = {}
-			for option, enabled in object.Value do
-				if enabled then table.insert(list, option) end
-			end
-			value = list
-		end
+		local value = self:_encodeFlag(object)
 		if value ~= nil then data[flag] = value end
 	end
 	return HttpService:JSONEncode(data)
 end
 
 function Window:_deserialize(json)
-	local data = HttpService:JSONDecode(json)
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
+	if not ok or type(data) ~= "table" then return false end
 	for flag, value in data do
 		local object = self.Flags[flag]
 		if object then
-			if object.Swatch then
-				object:Set(Color3.fromHex(value.Color), value.Alpha)
-			elseif object.Chip then
-				object.Mode = value.Mode or object.Mode
-				local key = nil
-				if value.Key then
-					key = string.find(value.Key, "MouseButton", 1, true) and Enum.UserInputType[value.Key] or Enum.KeyCode[value.Key]
-				end
-				object:Set(key)
-			else
-				object:Set(value)
-			end
+			-- A named config wins over a pending autosave value.
+			self.Loaded[flag] = nil
+			self:_decodeFlag(object, value)
 		end
 	end
+	return true
 end
 
 function Window:ListConfigs()
-	local names = {}
-	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder("Blossom") then
-		for _, path in listfiles("Blossom") do
-			local name = string.match(path, "([^/\\]+)%.json$")
-			if name then table.insert(names, name) end
-		end
-	else
-		for name in ConfigMemory do table.insert(names, name) end
+	local found = {}
+	for name in ConfigMemory do found[name] = true end
+	if typeof(listfiles) == "function" and typeof(isfolder) == "function" then
+		pcall(function()
+			if not isfolder("Blossom") then return end
+			for _, path in listfiles("Blossom") do
+				local name = string.match(path, "([^/\\]+)%.json$")
+				if name then found[name] = true end
+			end
+		end)
 	end
+	local names = {}
+	for name in found do table.insert(names, name) end
 	table.sort(names)
 	return names
 end
 
+-- Returns success and the name actually used (characters a file can't hold are removed).
 function Window:SaveConfig(name)
+	name = cleanName(name)
+	if name == "" then return false end
 	local json = self:_serialize()
 	if typeof(writefile) == "function" then
-		if typeof(isfolder) == "function" and not isfolder("Blossom") then makefolder("Blossom") end
-		writefile(configPath(name), json)
-	else
-		ConfigMemory[name] = json
+		local ok = pcall(function()
+			ensureFolder()
+			writefile(configPath(name), json)
+		end)
+		if not ok then return false end
 	end
+	ConfigMemory[name] = json
+	return true, name
 end
 
 function Window:LoadConfig(name)
-	local json
-	if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile(configPath(name)) then
-		json = readfile(configPath(name))
-	else
-		json = ConfigMemory[name]
-	end
-	if json then self:_deserialize(json); return true end
-	return false
+	name = cleanName(name)
+	local ok, json = pcall(function() return readfile(configPath(name)) end)
+	if not ok or type(json) ~= "string" then json = ConfigMemory[name] end
+	if not json then return false end
+	return self:_deserialize(json)
 end
 
 function Window:DeleteConfig(name)
-	if typeof(delfile) == "function" and typeof(isfile) == "function" and isfile(configPath(name)) then
-		delfile(configPath(name))
-	end
+	name = cleanName(name)
+	pcall(function()
+		if isfile(configPath(name)) then delfile(configPath(name)) end
+	end)
 	ConfigMemory[name] = nil
 end
 
@@ -2901,21 +3052,23 @@ local AUTOLOAD_PATH = "Blossom/autoload.txt"
 local AutoloadMemory
 
 local function readAutoload()
-	if typeof(readfile) == "function" and typeof(isfile) == "function" then
-		return isfile(AUTOLOAD_PATH) and readfile(AUTOLOAD_PATH) or nil
-	end
+	local ok, name = pcall(function() return readfile(AUTOLOAD_PATH) end)
+	if ok and type(name) == "string" and name ~= "" then return name end
 	return AutoloadMemory
 end
 
 local function writeAutoload(name)
-	if typeof(writefile) ~= "function" then
-		AutoloadMemory = name
-	elseif name then
-		if typeof(isfolder) == "function" and not isfolder("Blossom") then makefolder("Blossom") end
-		writefile(AUTOLOAD_PATH, name)
-	elseif typeof(delfile) == "function" and isfile(AUTOLOAD_PATH) then
-		delfile(AUTOLOAD_PATH)
-	end
+	AutoloadMemory = name
+	pcall(function()
+		if name then
+			ensureFolder()
+			writefile(AUTOLOAD_PATH, name)
+		elseif typeof(delfile) == "function" then
+			delfile(AUTOLOAD_PATH)
+		else
+			writefile(AUTOLOAD_PATH, "")
+		end
+	end)
 end
 
 -- Registers text that should be replaced while streamer mode is on.
@@ -2957,32 +3110,41 @@ function Window:BuildSettings(tab)
 		listbox:SetOptions(names)
 		autoloadList:SetOptions(names)
 	end
+	local function storeAutoload() writeAutoload(autoloadOn and autoloadName or nil) end
 	profiles:Button({ Name = "Create", Callback = function()
-		local name = nameBox.Instance.Text
-		if name == "" then self:Notify({ Text = "Enter a config name first." }); return end
-		self:SaveConfig(name)
+		local ok, name = self:SaveConfig(nameBox.Instance.Text)
+		if not ok then self:Notify({ Text = "Enter a valid config name first." }); return end
 		refreshList()
 		self:Notify(('Created "%s".'):format(name))
 	end })
 	profiles:Button({ Name = "Load", Callback = function()
-		if selected and self:LoadConfig(selected) then self:Notify(('Loaded "%s".'):format(selected)) end
+		if not selected then return end
+		if self:LoadConfig(selected) then
+			self:Notify(('Loaded "%s".'):format(selected))
+		else
+			self:Notify(('Couldn\'t load "%s".'):format(selected))
+		end
 	end })
 	profiles:Button({ Name = "Delete", Callback = function()
-		if selected then
-			self:DeleteConfig(selected)
-			self:Notify(('Deleted "%s".'):format(selected))
-			selected = nil
-			refreshList()
+		if not selected then return end
+		self:DeleteConfig(selected)
+		self:Notify(('Deleted "%s".'):format(selected))
+		if autoloadName == selected then
+			autoloadName = nil
+			autoloadList:Set(nil, true)
+			storeAutoload()
 		end
+		selected = nil
+		refreshList()
 	end })
 	profiles:Button({ Name = "Overwrite", Callback = function()
-		if selected then
-			self:SaveConfig(selected)
+		if not selected then return end
+		if self:SaveConfig(selected) then
 			self:Notify(('Overwrote "%s".'):format(selected))
+		else
+			self:Notify(('Couldn\'t save "%s".'):format(selected))
 		end
 	end })
-
-	local function storeAutoload() writeAutoload(autoloadOn and autoloadName or nil) end
 	local autoload = tab:Section({ Name = "Autoload", Icon = "cube", Side = 1 })
 	autoload:Toggle({ Name = "Load on start", Default = autoloadOn, NoSave = true, Callback = function(value)
 		autoloadOn = value
@@ -2995,24 +3157,32 @@ function Window:BuildSettings(tab)
 
 	local theming = tab:Section({ Name = "Theming", Icon = "cube", Side = 2 })
 	theming:Dropdown({ Name = "Theme", Options = ThemeOrder, Default = self.ThemeName, MaxRows = 11, NoSave = true, Callback = function(value) self:ApplyTheme(value) end })
-	theming:Dropdown({ Name = "Casing", Options = Casings, Default = "Normal", NoSave = true, Callback = function(value) self:SetCasing(value) end })
+	theming:Dropdown({ Name = "Casing", Options = Casings, Default = self.CasingName, NoSave = true, Callback = function(value) self:SetCasing(value) end })
 	theming:Divider()
 	for _, pair in ThemeKeys do
 		local key = pair[2]
 		local color = theming:Colorpicker({ Name = pair[1], Default = Current[key], NoSave = true, Callback = function(value) self:SetThemeColor(key, value) end })
+		color.IsTheme = true
 		table.insert(self.ThemeRows, { Key = key, Color = color })
 	end
 
 	local menu = tab:Section({ Name = "Menu", Icon = "cube", Side = 2 })
 	local menuBind = menu:Keybind({ Name = "Menu Key", Default = self.MenuKey, NoSave = true })
-	menuBind.OnKeyChanged = function() self.MenuKey = menuBind.Key end
+	-- The menu key can't be cleared, otherwise a hidden menu could never be reopened.
+	menuBind.OnKeyChanged = function()
+		if menuBind.Key then
+			self.MenuKey = menuBind.Key
+		else
+			menuBind:Set(self.MenuKey)
+		end
+	end
 	menu:Toggle({ Name = "Watermark", Default = true, NoSave = true, Callback = function(value) self.Watermark.Visible = value end })
 	menu:Toggle({ Name = "Streamer Mode", Default = false, Callback = function(value) self:SetStreamer(value) end })
 	menu:Toggle({ Name = "Hotkey List", Default = true, NoSave = true, Callback = function(value) self.Hotkeys.Visible = value end })
-	menu:Dropdown({ Name = "Font", Options = FontOrder, Default = "Inter", NoSave = true, Callback = function(value) self:SetFont(value) end })
-	menu:Dropdown({ Name = "Text Weight", Options = WeightOrder, Default = BodyWeight.Name, NoSave = true, Callback = function(value) self:SetTextWeight(value) end })
+	menu:Dropdown({ Name = "Font", Options = FontOrder, Default = self.FontName, NoSave = true, Callback = function(value) self:SetFont(value) end })
+	menu:Dropdown({ Name = "Text Weight", Options = WeightOrder, Default = self.WeightName, NoSave = true, Callback = function(value) self:SetTextWeight(value) end })
 
-		if saved then
+	if saved then
 		task.defer(function()
 			if self:LoadConfig(saved) and not self.Streamer then
 				self:Notify(('Autoloaded "%s".'):format(saved))
@@ -3085,6 +3255,10 @@ end
 function Window:_placeOverlays()
 	local size = self.Screen.AbsoluteSize
 	if size.X <= 0 then return end
+	-- Things the user has moved are pulled back on screen if the screen shrinks.
+	for target in self.Moved do
+		target.Position = self:_clamped(target, target.Position.X.Offset, target.Position.Y.Offset)
+	end
 	if not self.Moved[self.Holder] then self.Holder.Position = Offset(floor(size.X / 2), floor(size.Y / 2)) end
 	if self.Watermark and not self.Moved[self.Watermark] then
 		self.Watermark.Position = Offset(floor((size.X - self.Watermark.Size.X.Offset) / 2), size.Y - 44)
@@ -3093,6 +3267,11 @@ function Window:_placeOverlays()
 end
 
 function Window:Destroy()
+	if self.Destroyed then return end
+	pcall(Persistence.Save, self)
+	self.Destroyed = true
+	for connection in Drags do connection:Disconnect() end
+	table.clear(Drags)
 	for _, connection in self.Connections do connection:Disconnect() end
 	table.clear(Jobs)
 	table.clear(HoverSet)
@@ -3108,8 +3287,6 @@ function Window:Destroy()
 	self.Screen:Destroy()
 end
 
--- Replace the whole existing `function Window:HomeTab(options) ... end` with this.
--- Nothing else in the library needs to change.
 
 function Window:HomeTab(options)
 	options = options or {}
@@ -3144,7 +3321,6 @@ function Window:HomeTab(options)
 	local bold = Enum.FontWeight.Bold
 
 	-- profile
-		-- profile
 	local profile = panel(0, 70)
 	new("Frame", { Bg = "Accent", Position = Offset(0, 14), Size = Offset(2, 40), Radius = 1 }, profile)
 	local avatar = picture(profile, "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150", 12, 10, 48, FULL)
@@ -3193,7 +3369,7 @@ function Window:HomeTab(options)
 		local ok, info = pcall(Marketplace.GetProductInfo, Marketplace, game.PlaceId)
 		if not gameName.Parent then return end
 		setText(gameName, ok and info.Name or game.Name)
-		setText(creator, ok and ("by " .. info.Creator.Name) or "Unknown creator")
+		setText(creator, ok and info.Creator and info.Creator.Name and ("by " .. info.Creator.Name) or "Unknown creator")
 	end)
 
 	---------------------------------------------------------------------------
@@ -3290,7 +3466,7 @@ table.insert(rows, entry)
 	}, serverArea)
 	addGradient(recCard)
 	new("Frame", { Bg = "Accent", Position = Offset(0, 10), Size = Offset(2, 30), Radius = 1 }, recCard)
-	line(recCard, "RECOMMENDED  \u{00B7}  closest to you", 12, 5, 9, "Accent", 70, bold)
+	line(recCard, "RECOMMENDED  \u{00B7}  low ping", 12, 5, 9, "Accent", 70, bold)
 	local recName = line(recCard, "", 12, 18, 12, "Text", 70, bold)
 	local recInfo = line(recCard, "", 12, 34, 11, "InactiveText", 70)
 	local recJoin = new("TextButton", {
@@ -3307,6 +3483,7 @@ table.insert(rows, entry)
 	local status = line(serverArea, "", 10, 70, 12, "InactiveText", 10)
 
 	local serverRows, recommended = {}, nil
+	local rowBatch = 0
 
 	local function pingColor(ping)
 		if not ping then return Current.InactiveText end
@@ -3328,6 +3505,7 @@ table.insert(rows, entry)
 	recJoin.MouseButton1Click:Connect(function() join(recommended) end)
 
 	local function clearRows()
+		rowBatch += 1
 		for _, old in serverRows do old:Destroy() end
 		table.clear(serverRows)
 		serverList.CanvasSize = Offset(0, 0)
@@ -3369,7 +3547,8 @@ table.insert(rows, entry)
 	local function showServers(found)
 		local eligible = {}
 		for _, server in found do
-			if server.id ~= game.JobId and (server.playing or 0) < (server.maxPlayers or 0) then
+			server.playing, server.maxPlayers = server.playing or 0, server.maxPlayers or 0
+			if server.id ~= game.JobId and server.playing < server.maxPlayers then
 				table.insert(eligible, server)
 			end
 		end
@@ -3380,7 +3559,7 @@ table.insert(rows, entry)
 		recommended = nil
 		recCard.Visible = false
 
-		-- Ping is measured from your connection, so the lowest one is the nearest region.
+		-- The API's ping is the server's reported average, so it's a hint rather than your own latency.
 		-- Nearly empty or nearly full servers take a penalty so the pick is actually worth joining.
 		local bestScore
 		for _, server in eligible do
@@ -3390,7 +3569,15 @@ table.insert(rows, entry)
 			if not bestScore or score < bestScore then recommended, bestScore = server, score end
 		end
 
-		for index, server in eligible do addServerRow(index, server) end
+		-- A few rows per frame: building hundreds at once causes a visible hitch.
+		local batch = rowBatch
+		task.spawn(function()
+			for index, server in eligible do
+				if batch ~= rowBatch or not serverList.Parent then return end
+				addServerRow(index, server)
+				if index % 15 == 0 then task.wait() end
+			end
+		end)
 		serverList.CanvasSize = Offset(0, #eligible * 30)
 
 		if recommended then
@@ -3497,10 +3684,12 @@ function Blossom.new(options)
 	local globalEnv = typeof(getgenv) == "function" and getgenv() or nil
 	local previous = LastWindow or (globalEnv and globalEnv.__BlossomWindow)
 	if previous then pcall(previous.Destroy, previous) end
-	if options.Theme and Themes[options.Theme] then
-		for key, value in Themes[options.Theme] do Current[key] = value end
-	end
-	if options.Font then FontFamily = Fonts[options.Font] or options.Font end
+	-- Start clean: a second window mustn't inherit the last one's look.
+	local themeName = Themes[options.Theme] and options.Theme or "Blossom"
+	Current = table.clone(Themes[themeName])
+	Casing, BodyWeight = "Normal", Enum.FontWeight.SemiBold
+	local fontName = options.Font or "Inter"
+	FontFamily = Fonts[fontName] or fontName
 	local minSize = options.MinSize or Vec2(Metrics.MinWindowW, Metrics.MinWindowH)
 	minSize = Vec2(minSize.X - minSize.X % 2, minSize.Y - minSize.Y % 2)
 	local startSize = options.Size or Vec2(Metrics.WindowW, Metrics.WindowH)
@@ -3511,7 +3700,8 @@ function Blossom.new(options)
 		Title = options.Title or "Blossom", Tabs = {}, Sections = {}, Columns = {}, Index = {}, Binds = {}, Colors = {}, Flags = {},
 		ThemeRows = {}, HotkeyEntries = {}, HotkeyOrder = {}, NotifyStack = {}, Connections = {}, Jobs = {}, Moved = {}, PendingThemeKeys = {}, FlagOwners = {},
 		ThemeClock = 0, SidebarY = Metrics.FirstCategory, SidebarHasTabs = false, SidebarAfterCategory = false,
-		Visible = true, ThemeName = options.Theme or "Blossom", MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
+		Visible = true, ThemeName = themeName, MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
+		FontName = fontName, CasingName = "Normal", WeightName = "SemiBold", Loaded = {},
 		LastPopupTime = 0, DropdownClosedAt = 0, Streamer = false, Masks = {}, StreamerHooks = {},
 	}, Window)
 	ensureLoop()
@@ -3582,7 +3772,7 @@ function Blossom.new(options)
 
 	table.insert(win.Connections, UserInputService.InputBegan:Connect(function(input, processed)
 		if isClick(input) then
-			local point = mousePos()
+			local point = pointOf(input)
 			local dropdown = win.OpenDropdown
 			local overDropdown = dropdown and inside(dropdown.Panel, point)
 			if dropdown and not overDropdown then
@@ -3619,18 +3809,21 @@ function Blossom.new(options)
 		end
 		local isPadInput = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
 		if processed and not isPadInput then return end
-		if input.KeyCode == win.MenuKey then win:Toggle() end
+		if input.KeyCode == win.MenuKey or input.UserInputType == win.MenuKey then win:Toggle() end
 		for _, object in win.Binds do
-			if object.Key and (object.Key == input.KeyCode or object.Key == input.UserInputType) and object.OnPress then
-				object.OnPress()
+			if object.Key and (object.Key == input.KeyCode or object.Key == input.UserInputType) then
+				object.Held = object.Key
+				fire(object.OnPress)
 			end
 		end
 	end))
 
 	table.insert(win.Connections, UserInputService.InputEnded:Connect(function(input)
 		for _, object in win.Binds do
-			if object.Key and (object.Key == input.KeyCode or object.Key == input.UserInputType) and object.OnRelease then
-				object.OnRelease()
+			-- Only release what was actually pressed (not keys typed into a box or just bound).
+			if object.Held and (object.Held == input.KeyCode or object.Held == input.UserInputType) then
+				object.Held = nil
+				fire(object.OnRelease)
 			end
 		end
 	end))
@@ -3650,7 +3843,7 @@ function Blossom.new(options)
 		end
 	end))
 
-	local clock, colorClock = 0, 0
+	local clock, colorClock, themeStep = 0, 0, 0
 	local function perFrame(dt)
 		clock += dt
 		colorClock += dt
@@ -3676,7 +3869,12 @@ function Blossom.new(options)
 		end
 		if colorClock >= 1 / 30 then
 			colorClock = 0
+			-- A theme colour repaints much of the UI, so it animates at a lower rate.
+			local themeDue = clock - themeStep >= 0.1
+			if themeDue then themeStep = clock end
 			for _, color in win.Colors do
+				if color.IsTheme and not themeDue then continue end
+				color.Stepping = true
 				if color.Animation == "Rainbow" then
 					local _, s, v = color.Value:ToHSV()
 					color:Set(Color3.fromHSV((clock * 0.25) % 1, math.max(s, 0.5), math.max(v, 0.6)))
@@ -3684,6 +3882,7 @@ function Blossom.new(options)
 					local h, s = color.Value:ToHSV()
 					color:Set(Color3.fromHSV(h, s, 0.65 + math.sin(clock * 4) * 0.35))
 				end
+				color.Stepping = false
 			end
 		end
 	end
@@ -3692,7 +3891,7 @@ function Blossom.new(options)
 
 	win.Loaded = Persistence.Load()
 	if win.Loaded.__theme then win:ApplyTheme(win.Loaded.__theme, true) end
-	if win.Loaded.__font then win:SetFont(win.Loaded.__font) end
+	if win.Loaded.__font then pcall(win.SetFont, win, win.Loaded.__font) end
 	if win.Loaded.__casing then win:SetCasing(win.Loaded.__casing, true) end
 	if win.Loaded.__textWeight then win:SetTextWeight(win.Loaded.__textWeight) end
 
@@ -3701,7 +3900,7 @@ function Blossom.new(options)
 	task.defer(function()
 		task.defer(function()
 			if win.Screen.Parent == nil then return end
-			if not win.Streamer then win:SetVisible(true) end
+			if not win.VisibilityChosen and not win.Streamer then win:SetVisible(true) end
 			newFader(win.Watermark):Show()
 			newFader(win.Hotkeys):Show()
 		end)
