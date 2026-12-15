@@ -24,7 +24,7 @@ local Players       = game:GetService("Players")
 local RunService    = game:GetService("RunService")
 local ScriptContext = game:GetService("ScriptContext")
 local LogService    = game:GetService("LogService")
-local mainactors = #getactors() > 0 and getactors() or #getdeletedactors() > 0 and getdeletedactors() or nil
+local mainactors = #getactors() > 0 and getactors or #getdeletedactors() > 0 and getdeletedactors or nil
 
 if not mainactors then
     Players.LocalPlayer:Kick("0x2 - Ping developers and screenshot this message")
