@@ -86,24 +86,26 @@ do
     local originalSpawn = task.spawn
     local originalDefer = task.defer
 
-    task.spawn = newcclosure(function(fn, ...)
+    local spawnHook = newcclosure(function(fn, ...)
         if type(fn) == "function" then
             SpoofOne(fn)
         end
         return originalSpawn(fn, ...)
     end)
 
-    task.defer = newcclosure(function(fn, ...)
+    local deferHook = newcclosure(function(fn, ...)
         if type(fn) == "function" then
             SpoofOne(fn)
         end
         return originalDefer(fn, ...)
     end)
 
-    UpdateHooked(task.spawn)
-    UpdateHooked(task.defer)
-end
+    hookfunction(originalSpawn, spawnHook)
+    hookfunction(originalDefer, deferHook)
 
+    UpdateHooked(spawnHook)
+    UpdateHooked(deferHook)
+end
 -- // Spoof debug_info.
 do
     DebugInfo = hookfunction(getrenv().debug.info, newcclosure(function(Function, What, ...)
