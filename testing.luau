@@ -24,11 +24,17 @@ local Players       = game:GetService("Players")
 local RunService    = game:GetService("RunService")
 local ScriptContext = game:GetService("ScriptContext")
 local LogService    = game:GetService("LogService")
+local mainactors = #getactors() > 0 and getactors() or #getdeletedactors() > 0 and getdeletedactors() or nil
+
+if not mainactors then
+    Players.LocalPlayer:Kick("0x2 - Ping developers and screenshot this message")
+    return
+end
 
 -- // Variables
 local LocalPlayer = Players.LocalPlayer
 
-for _, actor in pairs(getdeletedactors()) do
+for _, actor in pairs(mainactors()) do
     run_on_actor(actor, [[
         local reporter = filtergc("table", {
             Keys = { 3 },
@@ -59,7 +65,7 @@ for _, actor in pairs(getdeletedactors()) do
     ]]);
 end;
 
-for _, actor in pairs(getdeletedactors()) do
+for _, actor in pairs(mainactors()) do
 	run_on_actor(actor, [=[
 		local players = game:GetService("Players")
 		local player = players.LocalPlayer
