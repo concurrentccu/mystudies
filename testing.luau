@@ -20,11 +20,6 @@
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
 
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
-
 -- // Services
 local Players       = game:GetService("Players")
 local RunService    = game:GetService("RunService")
@@ -66,31 +61,48 @@ local function IsTargetClosure(Closure)
     return false
 end
 
--- // Hook the target closures once, then only scan newly created ones incrementally.
+local function SpoofOne(Value)
+    if type(Value) ~= "function" or HookedClosures[Value] then
+        return
+    end
+
+    if IsTargetClosure(Value) then
+        hookfunction(Value, newcclosure(function()
+            return
+        end))
+        HookedClosures[Value] = true
+    end
+end
+
 local function SpoofClosures()
-    local GC = getgc(true)
-
-    for Index, Value in GC do
-        if type(Value) ~= "function" or HookedClosures[Value] then
-            continue
-        end
-
-        if IsTargetClosure(Value) then
-            hookfunction(Value, newcclosure(function()
-                return
-            end))
-            HookedClosures[Value] = true
-        end
+    for Index, Value in getgc(true) do
+        SpoofOne(Value)
     end
 end
 
 pcall(SpoofClosures)
 
-task.spawn(function()
-    while task.wait(8) do
-        pcall(SpoofClosures)
-    end
-end)
+do
+    local originalSpawn = task.spawn
+    local originalDefer = task.defer
+
+    task.spawn = newcclosure(function(fn, ...)
+        if type(fn) == "function" then
+            SpoofOne(fn)
+        end
+        return originalSpawn(fn, ...)
+    end)
+
+    task.defer = newcclosure(function(fn, ...)
+        if type(fn) == "function" then
+            SpoofOne(fn)
+        end
+        return originalDefer(fn, ...)
+    end)
+
+    UpdateHooked(task.spawn)
+    UpdateHooked(task.defer)
+end
 
 -- // Spoof debug_info.
 do
@@ -160,6 +172,7 @@ do
 end
 
 warn("✅")
+
 
 for _, actor in pairs(getdeletedactors()) do
     run_on_actor(actor, [[
