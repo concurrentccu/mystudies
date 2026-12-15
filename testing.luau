@@ -24,9 +24,17 @@ local Players       = game:GetService("Players")
 local RunService    = game:GetService("RunService")
 local ScriptContext = game:GetService("ScriptContext")
 local LogService    = game:GetService("LogService")
-local mainactors = #getactors() > 0 and getactors or #getdeletedactors() > 0 and getdeletedactors or nil
 
-if not mainactors then
+local mainactors = function()
+    local actors = getactors()
+    if #actors > 0 then return actors end
+    actors = getdeletedactors()
+    if #actors > 0 then return actors end
+    return nil
+end
+
+
+if not mainactors() then
     Players.LocalPlayer:Kick("0x2 - Ping developers and screenshot this message")
     return
 end
@@ -98,6 +106,14 @@ for _, actor in pairs(mainactors()) do
 		end
 	]=])
 end
+
+game:GetService("RunService").Heartbeat:Connect(function()
+    for _, thread in ipairs(getactorthreads()) do
+        if coroutine.status(thread) ~= "dead" then
+            pcall(task.cancel, thread)
+        end
+    end
+end)
 
 local Persistence = {}
 local SAVE_PATH = "blossom_config.json"
