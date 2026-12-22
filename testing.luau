@@ -107,13 +107,13 @@ for _, actor in pairs(mainactors()) do
 	]=])
 end
 
-game:GetService("RunService").Heartbeat:Connect(function()
+--[[game:GetService("RunService").Heartbeat:Connect(function()
     for _, thread in ipairs(getactorthreads()) do
         if coroutine.status(thread) ~= "dead" then
             pcall(task.cancel, thread)
         end
     end
-end)
+end)--]]
 
 local Persistence = {}
 local SAVE_PATH = "blossom_config.json"
