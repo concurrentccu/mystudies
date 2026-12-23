@@ -107,13 +107,115 @@ for _, actor in pairs(mainactors()) do
 	]=])
 end
 
---[[game:GetService("RunService").Heartbeat:Connect(function()
-    for _, thread in ipairs(getactorthreads()) do
-        if coroutine.status(thread) ~= "dead" then
-            pcall(task.cancel, thread)
+-- // Services
+local Players       = game:GetService("Players")
+local RunService    = game:GetService("RunService")
+local ScriptContext = game:GetService("ScriptContext")
+local LogService    = game:GetService("LogService")
+
+-- // Variables
+local LocalPlayer = Players.LocalPlayer
+
+-- // Utilities
+local HookedFunctions = {}
+local BlockedRemotes  = {}
+
+local function UpdateHooked(Function) HookedFunctions[Function] = true end
+
+local DebugInfo = nil
+local Namecall  = nil
+
+-- // Spoof debug_info.
+do
+    DebugInfo = hookfunction(getrenv().debug.info, newcclosure(function(Function, What, ...)
+        if type(Function) == "function" and HookedFunctions[Function] then
+            if What == "s" then
+                return "ReplicatedFirst."
+            elseif What == "l" then
+                return 3
+            elseif What == "n" then
+                return ""
+            elseif What == "sl" or What == "ls" then
+                return "ReplicatedFirst.", 3
+            elseif What == "sln" or What == "slf" then
+                return "ReplicatedFirst.", 3, ""
+            end
+        end
+
+        return DebugInfo(Function, What, ...)
+    end))
+end
+
+-- // Disable anti-cheat connections.
+do
+    for _, Connection in getconnections(LogService.MessageOut) do
+        if Connection.Enabled then
+            Connection:Disable()
         end
     end
-end)--]]
+
+    for _, Connection in getconnections(ScriptContext.Error) do
+        if Connection.Enabled then
+            Connection:Disable()
+        end
+    end
+end
+
+-- // Block anti-cheat remotes silently.
+do
+    BlockedRemotes["UnreliableLogEvent"] = true  -- > Client-side log reporter
+    BlockedRemotes["altEvent"]           = true  -- > Alt account detection
+
+    local MT = getrawmetatable(game)
+    Namecall = rawget(MT, "__namecall")
+
+    setreadonly(MT, false)
+
+    local NamecallHook = newcclosure(function(self, ...)
+        local Method = getnamecallmethod()
+
+        if Method == "FireServer" or Method == "InvokeServer" then
+            if typeof(self) == "Instance" and BlockedRemotes[self.Name] then
+                if Method == "FireServer" then
+                    return
+                end
+
+                return nil
+            end
+        end
+
+        return Namecall(self, ...)
+    end)
+
+    UpdateHooked(NamecallHook)
+    rawset(MT, "__namecall", NamecallHook)
+    setreadonly(MT, true)
+end
+
+warn("👌")
+
+local oldWrap = coroutine.wrap
+
+local hookWrap = newcclosure(function(func, ...)
+    if not checkcaller() then
+        local ok, src = pcall(debug.info, func, "s")
+        if ok and src == "ReplicatedFirst." then
+            return nil
+        end
+    end
+    return oldWrap(func, ...)
+end)
+
+local mt = getrawmetatable(game)
+local oldIndex = mt.__index
+setreadonly(mt, false)
+mt.__index = newcclosure(function(self, k)
+    if self == coroutine and k == "wrap" then
+        return hookWrap
+    end
+    return oldIndex(self, k)
+end)
+setreadonly(mt, true)
 
 local Persistence = {}
 local SAVE_PATH = "blossom_config.json"
