@@ -107,16 +107,8 @@ for _, actor in pairs(mainactors()) do
 	]=])
 end
 
--- // Services
-local Players       = game:GetService("Players")
-local RunService    = game:GetService("RunService")
-local ScriptContext = game:GetService("ScriptContext")
-local LogService    = game:GetService("LogService")
-
--- // Variables
-local LocalPlayer = Players.LocalPlayer
-
 -- // Utilities
+local HookedClosures  = {}
 local HookedFunctions = {}
 local BlockedRemotes  = {}
 
@@ -125,10 +117,49 @@ local function UpdateHooked(Function) HookedFunctions[Function] = true end
 local DebugInfo = nil
 local Namecall  = nil
 
+-- // Functions
+local function IsTargetClosure(Closure)
+    local ok, Source, Line = pcall(getrenv().debug.info, Closure, "sl")
+    if not ok or type(Source) ~= "string" or not string.find(Source, "ReplicatedFirst.", 1, true) or Line ~= 3 then
+        return false
+    end
+
+    local okA, a, b = pcall(getupvalue, Closure, 1)
+    local UpvalueA = okA and (b ~= nil and b or a) or nil
+    local okB, c, d = pcall(getupvalue, Closure, 2)
+    local UpvalueB = okB and (d ~= nil and d or c) or nil
+
+    if type(UpvalueA) == "number" and type(UpvalueB) == "string" then
+        return true
+    end
+
+    if type(UpvalueA) == "table" and (type(UpvalueB) == "number" or UpvalueB == nil) then
+        return true
+    end
+
+    return false
+end
+
+-- // Hook the target closures once on load.
+local function SpoofClosures()
+    for _, Value in getgc(true) do
+        if type(Value) == "function" and not HookedClosures[Value] then
+            if IsTargetClosure(Value) then
+                pcall(hookfunction, Value, newcclosure(function()
+                    return
+                end))
+                HookedClosures[Value] = true
+            end
+        end
+    end
+end
+
+pcall(SpoofClosures)
+
 -- // Spoof debug_info.
 do
     DebugInfo = hookfunction(getrenv().debug.info, newcclosure(function(Function, What, ...)
-        if type(Function) == "function" and HookedFunctions[Function] then
+        if type(Function) == "function" and (HookedFunctions[Function] or HookedClosures[Function]) then
             if What == "s" then
                 return "ReplicatedFirst."
             elseif What == "l" then
@@ -217,8 +248,10 @@ mt.__index = newcclosure(function(self, k)
 end)
 setreadonly(mt, true)
 
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
 local Persistence = {}
-local SAVE_PATH = "blossom_config.json"
+local SAVE_PATH = "aural_config.json"
 
 local function profileKey()
 	return tostring(Players.LocalPlayer.UserId)
@@ -3087,6 +3120,46 @@ function Window:SetStreamer(on)
 	for _, hook in self.StreamerHooks do hook() end
 end
 
+-- Loads a config from pasted text. Returns success and the number of settings applied.
+function Window:ImportConfig(text)
+	-- Ignore anything copied in before the first { or after the last }.
+	local json = string.match(tostring(text), "{.*}")
+	if not json then return false end
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
+	if not ok or type(data) ~= "table" then return false end
+
+	local function matches(tbl)
+		if type(tbl) ~= "table" then return false end
+		for flag in tbl do
+			if self.Flags[flag] then return true end
+		end
+		return false
+	end
+
+	-- blossom_config.json nests the settings under a user ID, so look one level down.
+	if not matches(data) then
+		local found = matches(data[profileKey()]) and data[profileKey()] or nil
+		if not found then
+			for _, profile in data do
+				if matches(profile) then found = profile break end
+			end
+		end
+		if not found then return false end
+		data = found
+	end
+
+	local count = 0
+	for flag, value in data do
+		local object = self.Flags[flag]
+		if object then
+			self.Loaded[flag] = nil
+			self:_decodeFlag(object, value)
+			count += 1
+		end
+	end
+	return count > 0, count
+end
+
 function Window:BuildSettings(tab)
 	local selected
 	local saved = readAutoload()
@@ -3134,6 +3207,31 @@ function Window:BuildSettings(tab)
 			self:Notify(('Overwrote "%s".'):format(selected))
 		else
 			self:Notify(('Couldn\'t save "%s".'):format(selected))
+		end
+	end })
+	profiles:Divider()
+	profiles:Label({ Name = "Share" })
+	local importBox = profiles:Textbox({ Placeholder = "Paste config here", NoSave = true })
+	-- Configs are long, so keep the text inside the box.
+	importBox.Instance.Parent.ClipsDescendants = true
+	importBox.Instance.TextTruncate = Enum.TextTruncate.AtEnd
+	profiles:Button({ Name = "Import", Callback = function()
+		local ok, count = self:ImportConfig(importBox.Instance.Text)
+		if ok then
+			importBox:Set("", true)
+			self:Notify(("Imported %d settings."):format(count))
+		else
+			self:Notify("That isn't a valid config for this menu.")
+		end
+	end })
+	profiles:Button({ Name = "Copy Config", Callback = function()
+		local json = self:_serialize()
+		if typeof(setclipboard) == "function" and pcall(setclipboard, json) then
+			self:Notify("Copied config.")
+		else
+			-- No clipboard support, so put it in the box to copy by hand.
+			importBox:Set(json, true)
+			self:Notify("Copy the config from the box.")
 		end
 	end })
 	local autoload = tab:Section({ Name = "Autoload", Icon = "cube", Side = 1 })
