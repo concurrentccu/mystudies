@@ -19,233 +19,688 @@
 	Options for Blossom.new: Title, Script, Build, Theme, MenuKey, Font (a font family string),
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
+
 -- // Services
+
+
 local Players       = game:GetService("Players")
+
+
 local RunService    = game:GetService("RunService")
+
+
 local ScriptContext = game:GetService("ScriptContext")
+
+
 local LogService    = game:GetService("LogService")
 
+
+
+
+
 local mainactors = function()
+
+
     local actors = getactors()
+
+
     if #actors > 0 then return actors end
+
+
     actors = getdeletedactors()
+
+
     if #actors > 0 then return actors end
+
+
     return nil
+
+
 end
+
+
+
+
+
+
 
 
 if not mainactors() then
+
+
     Players.LocalPlayer:Kick("0x2 - Ping developers and screenshot this message")
+
+
     return
+
+
 end
 
+
+
+
+
 -- // Variables
+
+
 local LocalPlayer = Players.LocalPlayer
 
+
+
+
+
 for _, actor in pairs(mainactors()) do
+
+
     run_on_actor(actor, [[
+
+
         local reporter = filtergc("table", {
+
+
             Keys = { 3 },
+
+
             KeyValuePairs = { [2] = ":anticheat:" }
+
+
         }, true);
 
+
+
+
+
         if not reporter then
+
+
             return;
+
+
         end;
 
+
+
+
+
         local original;
+
+
         original = hookfunction(reporter[0], newcclosure(function(...)
+
+
             local event = ...;
+
+
+
+
 
             local is_report = (type(event) == "string") and (event:find("anticheat") ~= nil);
 
+
+
+
+
             if not is_report then
+
+
                 return original(...);
+
+
             end;
 
+
+
+
+
             return "133572428:ping:";
+
+
         end));
 
+
+
+
+
         
+
+
         if setstackhidden then
+
+
             pcall(setstackhidden, reporter[0], true);
+
+
         end;
+
+
     ]]);
+
+
 end;
 
+
+
+
+
 for _, actor in pairs(mainactors()) do
+
+
 	run_on_actor(actor, [=[
+
+
 		local players = game:GetService("Players")
+
+
 		local player = players.LocalPlayer
+
+
 		local char = player.Character or player.CharacterAdded:Wait()
+
+
 		local hum = char:WaitForChild("Humanoid")
 
+
+
+
+
 		local conns = getconnections(hum.MoveToFinished)
+
+
 		local conns2 = getconnections(hum.Changed)
+
+
 		--print("Connection count:", #conns)
+
+
 		--print("Connection count:", #conns2)
 
+
+
+
+
 		for i, conn in conns do
+
+
 			--print(i, conn.State, conn.Function)
+
+
 			if conn.Function then
+
+
 				local src, line = debug.info(conn.Function, "sl")
+
+
 				--print("Script:", src, "Line:", line)
+
+
 				conn:Disable()
+
+
 				--print("disabled")
+
+
 			end
+
+
 		end
+
+
+
+
 
 		for i, conn in conns2 do
+
+
 			if conn.Function then
+
+
             --print(conn.Function)
+
+
             local src, line = debug.info(conn.Function, "sl")
+
+
 				--print("Script:", src, "Line:", line)
+
+
 				conn:Disable()
+
+
 				--print("more disabled")
+
+
 			end
+
+
 		end
+
+
 	]=])
+
+
 end
 
+
+
+
+
 -- // Utilities
+
+
 local HookedClosures  = {}
+
+
 local HookedFunctions = {}
+
+
 local BlockedRemotes  = {}
+
+
+
+
 
 local function UpdateHooked(Function) HookedFunctions[Function] = true end
 
+
+
+
+
 local DebugInfo = nil
+
+
 local Namecall  = nil
 
+
+
+
+
 -- // Functions
+
+
 local function IsTargetClosure(Closure)
+
+
     local ok, Source, Line = pcall(getrenv().debug.info, Closure, "sl")
+
+
     if not ok or type(Source) ~= "string" or not string.find(Source, "ReplicatedFirst.", 1, true) or Line ~= 3 then
+
+
         return false
+
+
     end
+
+
+
+
 
     local okA, a, b = pcall(getupvalue, Closure, 1)
+
+
     local UpvalueA = okA and (b ~= nil and b or a) or nil
+
+
     local okB, c, d = pcall(getupvalue, Closure, 2)
+
+
     local UpvalueB = okB and (d ~= nil and d or c) or nil
 
+
+
+
+
     if type(UpvalueA) == "number" and type(UpvalueB) == "string" then
+
+
         return true
+
+
     end
+
+
+
+
 
     if type(UpvalueA) == "table" and (type(UpvalueB) == "number" or UpvalueB == nil) then
+
+
         return true
+
+
     end
+
+
+
+
 
     return false
+
+
 end
 
+
+
+
+
 -- // Hook the target closures once on load.
+
+
 local function SpoofClosures()
+
+
     for _, Value in getgc(true) do
+
+
         if type(Value) == "function" and not HookedClosures[Value] then
+
+
             if IsTargetClosure(Value) then
+
+
                 pcall(hookfunction, Value, newcclosure(function()
+
+
                     return
+
+
                 end))
+
+
                 HookedClosures[Value] = true
+
+
             end
+
+
         end
+
+
     end
+
+
 end
+
+
+
+
 
 pcall(SpoofClosures)
 
+
+
+
+
 -- // Spoof debug_info.
+
+
 do
+
+
     DebugInfo = hookfunction(getrenv().debug.info, newcclosure(function(Function, What, ...)
+
+
         if type(Function) == "function" and (HookedFunctions[Function] or HookedClosures[Function]) then
+
+
             if What == "s" then
+
+
                 return "ReplicatedFirst."
+
+
             elseif What == "l" then
+
+
                 return 3
+
+
             elseif What == "n" then
+
+
                 return ""
+
+
             elseif What == "sl" or What == "ls" then
+
+
                 return "ReplicatedFirst.", 3
+
+
             elseif What == "sln" or What == "slf" then
+
+
                 return "ReplicatedFirst.", 3, ""
+
+
             end
+
+
         end
+
+
+
+
 
         return DebugInfo(Function, What, ...)
+
+
     end))
+
+
 end
+
+
+
+
 
 -- // Disable anti-cheat connections.
+
+
 do
+
+
     for _, Connection in getconnections(LogService.MessageOut) do
+
+
         if Connection.Enabled then
+
+
             Connection:Disable()
+
+
         end
+
+
     end
+
+
+
+
 
     for _, Connection in getconnections(ScriptContext.Error) do
+
+
         if Connection.Enabled then
+
+
             Connection:Disable()
+
+
         end
+
+
     end
+
+
 end
 
+
+
+
+
 -- // Block anti-cheat remotes silently.
+
+
 do
+
+
     BlockedRemotes["UnreliableLogEvent"] = true  -- > Client-side log reporter
+
+
     BlockedRemotes["altEvent"]           = true  -- > Alt account detection
 
+
+
+
+
     local MT = getrawmetatable(game)
+
+
     Namecall = rawget(MT, "__namecall")
+
+
+
+
 
     setreadonly(MT, false)
 
+
+
+
+
     local NamecallHook = newcclosure(function(self, ...)
+
+
         local Method = getnamecallmethod()
 
+
+
+
+
         if Method == "FireServer" or Method == "InvokeServer" then
+
+
             if typeof(self) == "Instance" and BlockedRemotes[self.Name] then
+
+
                 if Method == "FireServer" then
+
+
                     return
+
+
                 end
 
+
+
+
+
                 return nil
+
+
             end
+
+
         end
 
+
+
+
+
         return Namecall(self, ...)
+
+
     end)
 
+
+
+
+
     UpdateHooked(NamecallHook)
+
+
     rawset(MT, "__namecall", NamecallHook)
+
+
     setreadonly(MT, true)
+
+
 end
+
+
+
+
 
 warn("👌")
 
+
+
+
+
 local oldWrap = coroutine.wrap
 
+
+
+
+
 local hookWrap = newcclosure(function(func, ...)
+
+
     if not checkcaller() then
+
+
         local ok, src = pcall(debug.info, func, "s")
+
+
         if ok and src == "ReplicatedFirst." then
+
+
             return nil
+
+
         end
+
+
     end
+
+
     return oldWrap(func, ...)
+
+
 end)
 
+
+
+
+
 local mt = getrawmetatable(game)
+
+
 local oldIndex = mt.__index
+
+
 setreadonly(mt, false)
+
+
 mt.__index = newcclosure(function(self, k)
+
+
     if self == coroutine and k == "wrap" then
+
+
         return hookWrap
+
+
     end
+
+
     return oldIndex(self, k)
+
+
 end)
+
+
 setreadonly(mt, true)
 
 local HttpService = game:GetService("HttpService")
@@ -766,6 +1221,10 @@ end
 -- Offsetting by the ScreenGui's own AbsolutePosition puts the pointer in AbsolutePosition space.
 local ScreenRef
 
+-- Mobile scaling. UiScale stays 1 on PC, so nothing changes there.
+local IsMobile = false
+local UiScale = 1
+
 local function mousePos()
 	local location = UserInputService:GetMouseLocation()
 	if ScreenRef then return location + ScreenRef.AbsolutePosition end
@@ -773,7 +1232,7 @@ local function mousePos()
 end
 
 local function toLayer(point)
-	return ScreenRef and point - ScreenRef.AbsolutePosition or point
+	return ScreenRef and (point - ScreenRef.AbsolutePosition) / UiScale or point
 end
 
 local function inside(frame, point, margin)
@@ -1179,7 +1638,7 @@ end
 
 function Column:ClampScroll()
 	-- Uses the window's own height so it's right on the same frame as a resize.
-	self.Target = math.clamp(self.Target, 0, math.max(0, self.ContentH - (self.Tab.Window.Height - Metrics.Pad * 2)))
+	self.Target = math.clamp(self.Target, 0, math.max(0, self.ContentH - (self.Tab.Window.Height - Metrics.Pad * 2)) * UiScale)
 end
 
 function Column:ScrollTo(y)
@@ -1547,7 +2006,7 @@ local function placeKnob(knob, pixels, animated)
 end
 
 local function alphaAt(track, point)
-	local inset = Metrics.TrackInset
+	local inset = Metrics.TrackInset * UiScale
 	return clamp01((point.X - track.AbsolutePosition.X - inset) / (track.AbsoluteSize.X - inset * 2))
 end
 
@@ -1829,8 +2288,8 @@ local function buildDropdown(win, parent, options)
 	local function follow()
 		local p, s = input.AbsolutePosition, input.AbsoluteSize
 		local screen = win.Screen.AbsolutePosition.Y + win.Screen.AbsoluteSize.Y
-		flipped = p.Y + s.Y + 6 + panelH > screen - 8 and p.Y - 6 - panelH > win.Screen.AbsolutePosition.Y + 8
-		local goal = toLayer(Vec2(p.X, flipped and p.Y - 6 or p.Y + s.Y + 6))
+		flipped = p.Y + s.Y + (6 + panelH) * UiScale > screen - 8 and p.Y - (6 + panelH) * UiScale > win.Screen.AbsolutePosition.Y + 8
+		local goal = toLayer(Vec2(p.X, flipped and p.Y - 6 * UiScale or p.Y + s.Y + 6 * UiScale))
 		panel.AnchorPoint = flipped and Vec2(0, 1) or Vec2(0, 0)
 		panel.Position = Offset(goal.X, goal.Y)
 	end
@@ -1841,7 +2300,7 @@ local function buildDropdown(win, parent, options)
 		if open == dropdown.Open then return end
 		dropdown.Open = open
 		refresh(stroke)
-		local width = input.AbsoluteSize.X
+		local width = input.AbsoluteSize.X / UiScale
 		if open then
 			if win.OpenDropdown and win.OpenDropdown ~= dropdown then win.OpenDropdown:Toggle(false) end
 			win.OpenDropdown = dropdown
@@ -1852,7 +2311,7 @@ local function buildDropdown(win, parent, options)
 			animate(dropdown, "Reveal", 1, "Fast", { Step = applyReveal })
 			local selectedIndex = not dropdown.Multi and table.find(dropdown.Options, dropdown.Value)
 			local furthest = math.max(0, #dropdown.Options * Metrics.ListRowH - panelH)
-			list.CanvasPosition = Vec2(0, selectedIndex and math.clamp(floor((selectedIndex - 1) * Metrics.ListRowH - (panelH - Metrics.ListRowH) / 2), 0, furthest) or 0)
+			list.CanvasPosition = Vec2(0, selectedIndex and math.clamp(floor((selectedIndex - 1) * Metrics.ListRowH - (panelH - Metrics.ListRowH) / 2), 0, furthest) * UiScale or 0)
 			for index, row in rows do
 				local y = (index - 1) * Metrics.ListRowH
 				row.Button.Position = Offset(0, y + 6)
@@ -1884,7 +2343,7 @@ local function buildDropdown(win, parent, options)
 		rebuild()
 		if dropdown.Open then
 			measure()
-			panel.Size = Offset(input.AbsoluteSize.X, panelH)
+			panel.Size = Offset(input.AbsoluteSize.X / UiScale, panelH)
 		end
 	end
 
@@ -2016,7 +2475,7 @@ function Section:_beginDrag()
 	local lifted, ghost, ghostFader = false, nil, nil
 
 	local function slotPosition(column)
-		return column.Scroll.AbsolutePosition + Vec2(0, self.Y - column.Scroll.CanvasPosition.Y)
+		return column.Scroll.AbsolutePosition + Vec2(0, self.Y * UiScale - column.Scroll.CanvasPosition.Y)
 	end
 
 	local function targetFor(point)
@@ -2028,7 +2487,7 @@ function Section:_beginDrag()
 		local index = 1
 		for position, other in column.Sections do
 			if other ~= self then
-				local middle = column.Scroll.AbsolutePosition.Y - column.Scroll.CanvasPosition.Y + other.Y + other.TotalH / 2
+				local middle = column.Scroll.AbsolutePosition.Y - column.Scroll.CanvasPosition.Y + (other.Y + other.TotalH / 2) * UiScale
 				-- A dead zone either side of each midpoint stops sections trading places repeatedly.
 				local bias = (current and position < current) and -14 or 14
 				if point.Y > middle + bias then index += 1 end
@@ -2043,7 +2502,7 @@ function Section:_beginDrag()
 		-- Touch scrolling moves the canvas directly, so resync before auto-scrolling.
 		for _, column in self.Tab.Columns do column.Target = column.Scroll.CanvasPosition.Y end
 		win:CloseFloating()
-		local absolute, size = self.Root.AbsolutePosition, self.Root.AbsoluteSize
+		local absolute, size = self.Root.AbsolutePosition, self.Root.AbsoluteSize / UiScale
 		local layer = toLayer(absolute)
 		self.Root.Parent = win.DragLayer
 		self.Root.Size = Offset(size.X, self.TotalH)
@@ -2411,7 +2870,7 @@ function Window:_openPopup(popup, anchor, absolute)
 	if self.LastPopupAnchor == anchor and os.clock() - self.LastPopupTime < 0.2 then return false end
 	self:ClosePopup()
 	local point = toLayer(absolute)
-	local viewport, size = self.Screen.AbsoluteSize, popup.Frame.Size
+	local viewport, size = self.Screen.AbsoluteSize / UiScale, popup.Frame.Size
 	local x = math.clamp(floor(point.X), 8, math.max(8, viewport.X - size.X.Offset - 8))
 	local y = math.clamp(floor(point.Y), 8, math.max(8, viewport.Y - size.Y.Offset - 8))
 	popup.Anchor = anchor
@@ -2440,7 +2899,9 @@ function Window:OpenPicker(swatch, color)
 end
 
 function Window:_clamped(target, x, y)
-	local screen, size, anchor = self.Screen.AbsoluteSize, target.AbsoluteSize, target.AnchorPoint
+	-- Popups live in a scaled layer, so convert to that layer's units.
+	local factor = target.Parent == self.Screen and 1 or UiScale
+	local screen, size, anchor = self.Screen.AbsoluteSize / factor, target.AbsoluteSize / factor, target.AnchorPoint
 	local keep = math.min(60, size.X)
 	local left = math.clamp(x - anchor.X * size.X, keep - size.X, math.max(keep - size.X, screen.X - keep))
 	local top = math.clamp(y - anchor.Y * size.Y, 0, math.max(0, screen.Y - 30))
@@ -2481,6 +2942,7 @@ function Window:_applySize(width, height)
 		end
 	end
 	for _, job in self.ResizeJobs do job() end
+	if IsMobile then self:_placeOverlays() end
 	if self.Search and not self.Search.Open then self.Search.Modal.Position = self:_modalPosition(0) end
 end
 
@@ -2489,7 +2951,7 @@ function Window:SetSize(width, height)
 	width = evenClamp(width, self.MinSize.X, math.huge)
 	height = evenClamp(height, self:_minHeight(), math.huge)
 	local position = self.Holder.Position
-	snap(self.Holder, "Position", Offset(position.X.Offset + (width - self.Width) / 2, position.Y.Offset + (height - self.Height) / 2))
+	snap(self.Holder, "Position", Offset(position.X.Offset + (width - self.Width) / 2 * UiScale, position.Y.Offset + (height - self.Height) / 2 * UiScale))
 	self.Moved[self.Holder] = true
 	self:_applySize(width, height)
 end
@@ -2540,7 +3002,7 @@ function Window:_makeDraggable(handle, target, allowed)
 		local start, origin = pointOf(input), target.Position
 		if allowed and not allowed(start) then return end
 		beginDrag(function(point)
-			local delta = point - start
+			local delta = (point - start) / (target.Parent == self.Screen and 1 or UiScale)
 			if delta.Magnitude < 1 and not self.Moved[target] then return end
 			self.Moved[target] = true
 			animate(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y), "Follow")
@@ -2660,7 +3122,7 @@ function Window:_buildPicker()
 	local INSET = (Metrics.PickerKnob + 4) / 2 - 1
 	local function along(scale) return round(INSET - INSET * 2 * scale) end
 	local function fromPointer(position, origin, length)
-		return clamp01((position - origin - INSET) / (length - INSET * 2))
+		return clamp01((position - origin - INSET * UiScale) / (length - INSET * UiScale * 2))
 	end
 
 	local hue = new("Frame", { BackgroundTransparency = 0, BackgroundColor3 = Color3.new(1, 1, 1), Position = Offset(pad * 2 + svW + 1, pad + 1), Size = Offset(barW - 2, svH - 2), Radius = Metrics.Radius, Border = "Outline" }, body)
@@ -2782,7 +3244,7 @@ function Window:_buildSearch()
 		self:CloseSearch()
 		local section = entry.Section or entry
 		self:SelectTab(section.Tab)
-		section.Column:ScrollTo(section.Y + (entry.Section and section.HeaderH + entry.Y or 0) - 40)
+		section.Column:ScrollTo((section.Y + (entry.Section and section.HeaderH + entry.Y or 0) - 40) * UiScale)
 		if entry.Frame then
 			local flash = new("Frame", {
 				Bg = "Accent", BackgroundTransparency = 0.7, Position = Offset(-6, -3), Size = Dim2(1, 12, 1, 6), Radius = Metrics.Radius, ZIndex = 0,
@@ -2913,19 +3375,19 @@ function Window:SetVisible(visible)
 	self.DragLayer.Visible = visible
 	self.ModalButton.Visible = visible
 	if not self.Scale.Parent then
-		if not visible then self.Scale.Scale = 1 end
+		if not visible then self.Scale.Scale = UiScale end
 		self.Scale.Parent = self.Holder
 	end
 	if visible then
-		animate(self.Scale, "Scale", 1, "Smooth", {
+		animate(self.Scale, "Scale", UiScale, "Smooth", {
 			-- A UIScale is removed once idle so text is never resampled at rest.
 			Done = function()
-				if self.Visible then self.Scale.Parent = nil end
+				if self.Visible and not IsMobile then self.Scale.Parent = nil end
 			end,
 		})
 		self.Fader:Show()
 	else
-		animate(self.Scale, "Scale", 0.97, "Fast")
+		animate(self.Scale, "Scale", 0.97 * UiScale, "Fast")
 		self.Fader:Hide()
 	end
 end
@@ -3341,18 +3803,50 @@ function Window:_buildHotkeys()
 end
 
 -- Everything anchored to the screen is placed at whole pixels, the main defence against blurry text.
+-- Fits the UI to the phone or tablet screen.
+function Window:_updateScale()
+	if not IsMobile then return end
+	local size = self.Screen.AbsoluteSize
+	local scale = math.clamp(math.min(size.X * 0.92 / self.Width, size.Y * 0.84 / self.Height), 0.4, 1.4)
+	local changed = math.abs(scale - UiScale) > 0.001
+	if changed then
+		self:CloseFloating()
+		UiScale = scale
+		self.Scale.Parent = self.Holder
+		snap(self.Scale, "Scale", self.Visible and scale or 0.97 * scale)
+	end
+	local function apply(target)
+		if not target then return end
+		local uiScale = target:FindFirstChildOfClass("UIScale") or new("UIScale", nil, target)
+		uiScale.Scale = UiScale
+	end
+	apply(self.Watermark)
+	apply(self.Hotkeys)
+	apply(self.Notifications)
+	-- Full screen layers: shrink the size by the scale so they still cover the screen exactly.
+	for _, layer in { self.DragLayer, self.Popups, self.Dropdowns } do
+		apply(layer)
+		layer.Size = UDim2.fromScale(1 / UiScale, 1 / UiScale)
+	end
+	if changed then
+		for _, column in self.CurrentTab and self.CurrentTab.Columns or {} do column:ClampScroll() end
+		for _, job in self.ResizeJobs do job() end
+	end
+end
+
 function Window:_placeOverlays()
 	local size = self.Screen.AbsoluteSize
 	if size.X <= 0 then return end
+	self:_updateScale()
 	-- Things the user has moved are pulled back on screen if the screen shrinks.
 	for target in self.Moved do
 		target.Position = self:_clamped(target, target.Position.X.Offset, target.Position.Y.Offset)
 	end
 	if not self.Moved[self.Holder] then self.Holder.Position = Offset(floor(size.X / 2), floor(size.Y / 2)) end
 	if self.Watermark and not self.Moved[self.Watermark] then
-		self.Watermark.Position = Offset(floor((size.X - self.Watermark.Size.X.Offset) / 2), size.Y - 44)
+		self.Watermark.Position = Offset(floor((size.X - self.Watermark.Size.X.Offset * UiScale) / 2), floor(size.Y - 44 * UiScale))
 	end
-	if self.Hotkeys and not self.Moved[self.Hotkeys] then self.Hotkeys.Position = Offset(14, floor((size.Y - 300) / 2)) end
+	if self.Hotkeys and not self.Moved[self.Hotkeys] then self.Hotkeys.Position = Offset(14, floor((size.Y - 300 * UiScale) / 2)) end
 end
 
 function Window:Destroy()
@@ -3793,6 +4287,8 @@ function Blossom.new(options)
 		FontName = fontName, CasingName = "Normal", WeightName = "SemiBold", Loaded = {},
 		LastPopupTime = 0, DropdownClosedAt = 0, Streamer = false, Masks = {}, StreamerHooks = {},
 	}, Window)
+	IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and not UserInputService.MouseEnabled
+	UiScale = 1
 	ensureLoop()
 	LastWindow, Focus = win, win
 	if globalEnv then globalEnv.__BlossomWindow = win end
@@ -3852,7 +4348,7 @@ function Blossom.new(options)
 	win:_buildKeybindMenu()
 	win:_buildPicker()
 	win:_buildSearch()
-	if options.Resizable ~= false then win:_buildResize() end
+	if options.Resizable ~= false and not IsMobile then win:_buildResize() end
 	win:_placeOverlays()
 	win.WatermarkLayout()
 	table.insert(win.Connections, screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() win:_placeOverlays() end))
@@ -3941,7 +4437,7 @@ function Blossom.new(options)
 		if win.CurrentTab then
 			for _, column in win.CurrentTab.Columns do
 				local y = column.Scroll.CanvasPosition.Y
-				local showTop, showBottom = y > 1, y < column.ContentH - column.Scroll.AbsoluteSize.Y - 1
+				local showTop, showBottom = y > 1, y < column.ContentH * UiScale - column.Scroll.AbsoluteSize.Y - 1
 				if showTop ~= column.ShowTop then
 					column.ShowTop = showTop
 					animate(column.FadeTop, "BackgroundTransparency", showTop and 0 or 1, "Fast")
