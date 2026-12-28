@@ -705,6 +705,7 @@ setreadonly(mt, true)
 
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 local Persistence = {}
 local SAVE_PATH = "aural_config.json"
 
@@ -736,6 +737,7 @@ function Persistence.Save(win)
 	end
 	out.__theme, out.__font = win.ThemeName, win.FontName
 	out.__casing, out.__textWeight = win.CasingName, win.WeightName
+	out.__menuKey = win.MenuKey and win.MenuKey.Name
 
 	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, out)
 	if not ok or encoded == win.LastSaved then return end
@@ -1250,11 +1252,22 @@ local function pointOf(input)
 end
 
 local Drags = {}
+local Focus
 
 -- Polls once per rendered frame, so dragging costs one update per frame however fast the mouse reports.
 local function beginDrag(onMove, onEnd, onFrame, source)
 	local touch = source and source.UserInputType == Enum.UserInputType.Touch and source or nil
 	local last
+	-- A finger dragging a control mustn't also scroll the column behind it.
+	local frozen = {}
+	if touch and Focus and Focus.CurrentTab then
+		for _, column in Focus.CurrentTab.Columns do
+			if column.Scroll.ScrollingEnabled then
+				column.Scroll.ScrollingEnabled = false
+				table.insert(frozen, column.Scroll)
+			end
+		end
+	end
 	local function job(dt)
 		local point = pointOf(touch)
 		if not last or point ~= last then
@@ -1272,6 +1285,7 @@ local function beginDrag(onMove, onEnd, onFrame, source)
 			ended:Disconnect()
 			Drags[ended] = nil
 			Jobs[job] = nil
+			for _, scroll in frozen do scroll.ScrollingEnabled = true end
 			local point = pointOf(touch)
 			if onMove and point ~= last then onMove(point) end
 			if onEnd then onEnd(point) end
@@ -1282,7 +1296,6 @@ end
 
 -- Roblox skips MouseLeave on fast movement and fires MouseEnter for covered objects, so hover
 -- is confirmed against the pointer every frame instead of trusting those events alone.
-local Focus
 local HoverSet = {}
 
 local function isShown(inst)
@@ -1723,13 +1736,27 @@ local function attachKeybind(section, item, options)
 		object.Key = key
 		object.Refresh()
 	end
+	local longPressed = false
+	button.InputBegan:Connect(function(input)
+		if isClick(input) then longPressed = false end
+	end)
 	button.MouseButton1Click:Connect(function()
+		-- Ignore the click produced by a long press, or by the controller button that was just bound.
+		if longPressed or win.SwallowKey then return end
+		win:_stopListening()
 		object.Listening = true
-		win.Listening = object
+		win.Listening, win.ListenStart = object, os.clock()
 		object.Refresh()
 	end)
+	-- Touch has no right click: hold the chip for Toggle / Hold / Reset.
+	button.TouchLongPress:Connect(function(_, _, state)
+		if state ~= Enum.UserInputState.Begin then return end
+		longPressed = true
+		win:_stopListening()
+		win:OpenKeybindMenu(chip, object)
+	end)
 	button.MouseButton2Click:Connect(function() win:OpenKeybindMenu(chip, object) end)
-	object.Chip, object.Label = chip, text
+	object.Chip, object.Label, object.Button = chip, text, button
 	table.insert(win.Binds, object)
 	return object
 end
@@ -2467,9 +2494,9 @@ function Section:Listbox(options)
 	return listbox
 end
 
-function Section:_beginDrag()
+function Section:_beginDrag(source)
 	if self.Dropping then return end
-	local win, start = self.Window, mousePos()
+	local win, start = self.Window, pointOf(source)
 	local grab = start - self.Root.AbsolutePosition
 	local stroke = self.Card:FindFirstChildOfClass("UIStroke")
 	local lifted, ghost, ghostFader = false, nil, nil
@@ -2568,7 +2595,7 @@ function Section:_beginDrag()
 				self.Root.Position = Offset(0, self.Y)
 			end,
 		})
-	end, frame)
+	end, frame, source)
 end
 
 -------------------------------------------------------------------------------
@@ -2604,7 +2631,9 @@ function Tab:Section(options)
 	table.insert(column.Sections, section)
 	table.insert(win.Sections, section)
 	hoverable(header, function() hovering = true; icon.Update(); refresh(title) end, function() hovering = false; icon.Update(); refresh(title) end)
-	header.MouseButton1Down:Connect(function() section:_beginDrag() end)
+	header.InputBegan:Connect(function(input)
+		if isClick(input) then section:_beginDrag(input) end
+	end)
 	section:Layout(false)
 	return section
 end
@@ -2689,6 +2718,7 @@ function Window:SelectTab(tab, instant)
 	if self.CurrentTab == tab then return end
 	local previous = self.CurrentTab
 	self.CurrentTab = tab
+	self:_stopListening()
 	self:CloseFloating()
 	if previous then
 		previous.Page.Visible = false
@@ -2956,10 +2986,10 @@ function Window:SetSize(width, height)
 	self:_applySize(width, height)
 end
 
-function Window:_beginResize(axisX, axisY, onEnd)
+function Window:_beginResize(axisX, axisY, onEnd, source)
 	if self.Search.Open then return end
 	self:CloseFloating()
-	local start, startW, startH = mousePos(), self.Width, self.Height
+	local start, startW, startH = pointOf(source), self.Width, self.Height
 	local minHeight = self:_minHeight()
 	local position = self.Holder.Position
 	local left, top = position.X.Offset - startW / 2, position.Y.Offset - startH / 2
@@ -2971,7 +3001,7 @@ function Window:_beginResize(axisX, axisY, onEnd)
 		self.Moved[self.Holder] = true
 		snap(self.Holder, "Position", Offset(left + width / 2, top + height / 2))
 		self:_applySize(width, height)
-	end, onEnd)
+	end, onEnd, nil, source)
 end
 
 function Window:_buildResize()
@@ -2981,13 +3011,14 @@ function Window:_buildResize()
 	local function handle(name, position, size, anchor, axisX, axisY)
 		local button = new("TextButton", { Name = name, AnchorPoint = anchor, Position = position, Size = size, ZIndex = 16 }, self.Root)
 		hoverable(button, function() hovering += 1; grip.Update() end, function() hovering -= 1; grip.Update() end)
-		button.MouseButton1Down:Connect(function()
+		button.InputBegan:Connect(function(input)
+			if not isClick(input) then return end
 			resizing = true
 			grip.Update()
 			self:_beginResize(axisX, axisY, function()
 				resizing = false
 				grip.Update()
-			end)
+			end, input)
 		end)
 		table.insert(self.ResizeHandles, button)
 	end
@@ -3371,6 +3402,8 @@ function Window:SetVisible(visible)
 	if not visible then
 		self:_stopListening()
 		self:CloseSearch()
+		local selected = GuiService.SelectedObject
+		if selected and selected:IsDescendantOf(self.Screen) then GuiService.SelectedObject = nil end
 	end
 	self.DragLayer.Visible = visible
 	self.ModalButton.Visible = visible
@@ -4376,7 +4409,13 @@ function Blossom.new(options)
 			local isMouse = input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3
 			local isPad = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
 				and (string.sub(input.KeyCode.Name, 1, 6) == "Button" or string.sub(input.KeyCode.Name, 1, 4) == "DPad")
-			if isKey or isMouse or isPad then
+			-- The A press that selected the chip must not become the bind.
+			if isPad and input.KeyCode == Enum.KeyCode.ButtonA and os.clock() - win.ListenStart < 0.15 then return end
+			if isPad then win.SwallowKey = input.KeyCode end
+			if isPad and input.KeyCode == Enum.KeyCode.ButtonStart then
+				-- Start cancels and keeps the old bind.
+				win:_stopListening()
+			elseif isKey or isMouse or isPad then
 				win.Listening = nil
 				listening.Listening = false
 				if isKey and input.KeyCode == Enum.KeyCode.Escape then
@@ -4394,7 +4433,25 @@ function Blossom.new(options)
 		end
 		local isPadInput = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
 		if processed and not isPadInput then return end
+		local selected = isPadInput and win.Visible and GuiService.SelectedObject
+		if selected and not selected:IsDescendantOf(win.Screen) then selected = nil end
+		if selected then
+			-- Y on a keybind chip opens its options; B closes them.
+			if input.KeyCode == Enum.KeyCode.ButtonY then
+				for _, object in win.Binds do
+					if object.Button == selected then
+						win:OpenKeybindMenu(object.Chip, object)
+						return
+					end
+				end
+			elseif input.KeyCode == Enum.KeyCode.ButtonB and win.ActivePopup then
+				win:ClosePopup()
+				return
+			end
+		end
 		if input.KeyCode == win.MenuKey or input.UserInputType == win.MenuKey then win:Toggle() end
+		-- Pressing A to click something in the menu shouldn't also fire a bind on A.
+		if selected and input.KeyCode == Enum.KeyCode.ButtonA then return end
 		for _, object in win.Binds do
 			if object.Key and (object.Key == input.KeyCode or object.Key == input.UserInputType) then
 				object.Held = object.Key
@@ -4403,7 +4460,20 @@ function Blossom.new(options)
 		end
 	end))
 
+	-- Alt-tabbing while holding a key would otherwise leave a Hold bind stuck on.
+	table.insert(win.Connections, UserInputService.WindowFocusReleased:Connect(function()
+		for _, object in win.Binds do
+			if object.Held then
+				object.Held = nil
+				fire(object.OnRelease)
+			end
+		end
+	end))
+
 	table.insert(win.Connections, UserInputService.InputEnded:Connect(function(input)
+		if win.SwallowKey and input.KeyCode == win.SwallowKey then
+			task.delay(0.1, function() win.SwallowKey = nil end)
+		end
 		for _, object in win.Binds do
 			-- Only release what was actually pressed (not keys typed into a box or just bound).
 			if object.Held and (object.Held == input.KeyCode or object.Held == input.UserInputType) then
@@ -4475,6 +4545,7 @@ function Blossom.new(options)
 	table.insert(win.Jobs, perFrame)
 
 	win.Loaded = Persistence.Load()
+	win.MenuKey = toKey(win.Loaded.__menuKey) or win.MenuKey
 	if win.Loaded.__theme then win:ApplyTheme(win.Loaded.__theme, true) end
 	if win.Loaded.__font then pcall(win.SetFont, win, win.Loaded.__font) end
 	if win.Loaded.__casing then win:SetCasing(win.Loaded.__casing, true) end
