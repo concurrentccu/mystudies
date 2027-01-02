@@ -1064,6 +1064,10 @@ local function attachKeybind(section, item, options)
 		if object.OnKeyChanged then object.OnKeyChanged() end
 	end
 	function object:Set(key)
+		if object.Held and key ~= object.Key then
+			object.Held = nil
+			fire(object.OnRelease)
+		end
 		object.Key = key
 		object.Refresh()
 	end
@@ -1409,6 +1413,15 @@ function Section:Slider(options)
 		beginDrag(fromMouse, nil, nil, input)
 	end)
 
+	-- Controller: D-pad left / right adjusts the selected slider.
+	hit.NextSelectionLeft, hit.NextSelectionRight = hit, hit
+	self.Window.Adjusters[hit] = function(key)
+		local direction = key == Enum.KeyCode.DPadRight and 1 or key == Enum.KeyCode.DPadLeft and -1
+		if not direction then return false end
+		slider:Set(slider.Value + direction * math.max((maximum - minimum) / 20, 10 ^ -decimals))
+		return true
+	end
+
 	table.insert(self.Window.ResizeJobs, function() render(false) end)
 	slider:Set(options.Default or minimum, true, false)
 	register(self, slider, options, item)
@@ -1503,6 +1516,23 @@ function Section:RangeSlider(options)
 		fromMouse(point)
 		beginDrag(fromMouse, nil, nil, input)
 	end)
+
+	-- Controller: A switches between the low and high ends, D-pad left / right adjusts.
+	local padEnd = 1
+	hit.NextSelectionLeft, hit.NextSelectionRight = hit, hit
+	self.Window.Adjusters[hit] = function(key)
+		if key == Enum.KeyCode.ButtonA then
+			padEnd = 3 - padEnd
+			return true
+		end
+		local direction = key == Enum.KeyCode.DPadRight and 1 or key == Enum.KeyCode.DPadLeft and -1
+		if not direction then return false end
+		local value = { range.Value[1], range.Value[2] }
+		value[padEnd] += direction * math.max((maximum - minimum) / 20, 10 ^ -decimals)
+		if padEnd == 1 then value[1] = math.min(value[1], value[2]) else value[2] = math.max(value[2], value[1]) end
+		range:Set(value)
+		return true
+	end
 
 	table.insert(self.Window.ResizeJobs, function() render(false) end)
 	range:Set(range.Value, true, false)
@@ -2220,6 +2250,11 @@ function Window:ClosePopup()
 	local popup = self.ActivePopup
 	if not popup then return end
 	self.ActivePopup = nil
+	local selected = GuiService.SelectedObject
+	if selected and selected:IsDescendantOf(popup.Frame) then
+		local anchor = popup.Anchor
+		GuiService.SelectedObject = anchor:IsA("GuiButton") and anchor or anchor:FindFirstChildOfClass("TextButton")
+	end
 	self.LastPopupAnchor, self.LastPopupTime = popup.Anchor, os.clock()
 	if popup.OnClose then popup.OnClose() end
 	local position = popup.Frame.Position
@@ -2340,7 +2375,7 @@ function Window:_buildResize()
 	local color = function() return (hovering > 0 or resizing) and Current.InactiveText or Current.Outline end
 	local grip = makeIcon(self.Root, "grip", 12, color, "Tab", { AnchorPoint = Vec2(1, 1), Position = Dim2(1, -2, 1, -2), ZIndex = 15 })
 	local function handle(name, position, size, anchor, axisX, axisY)
-		local button = new("TextButton", { Name = name, AnchorPoint = anchor, Position = position, Size = size, ZIndex = 16 }, self.Root)
+		local button = new("TextButton", { Name = name, AnchorPoint = anchor, Position = position, Size = size, ZIndex = 16, Selectable = false }, self.Root)
 		hoverable(button, function() hovering += 1; grip.Update() end, function() hovering -= 1; grip.Update() end)
 		button.InputBegan:Connect(function(input)
 			if not isClick(input) then return end
@@ -2400,7 +2435,7 @@ end
 function Window:_popupFrame(width, height)
 	local wrapper = new("Frame", { Size = Offset(width, height), Visible = false, Active = true }, self.Popups)
 	-- A button, so nothing beneath the popup can take the click.
-	local body = new("TextButton", { Bg = "Background", Size = Dim2(1, 0, 1, 0), Radius = Metrics.PopupRadius, Border = "Outline" }, wrapper)
+	local body = new("TextButton", { Bg = "Background", Size = Dim2(1, 0, 1, 0), Radius = Metrics.PopupRadius, Border = "Outline", Selectable = false }, wrapper)
 	addShadow(body, "Large")
 	local controls = {}
 	self:_makeDraggable(body, wrapper, function(point)
@@ -2442,15 +2477,30 @@ function Window:_buildKeybindMenu()
 		place(pill, "Position", Offset(x + 1, pad + 1), animated, "Knob")
 	end
 	onToggle.MouseButton1Click:Connect(function()
-		if menu.Target then menu.Target.Mode = "Toggle"; menu.Paint(true) end
+		local target = menu.Target
+		if not target then return end
+		if target.Held and target.Mode ~= "Toggle" then
+			target.Held = nil
+			fire(target.OnRelease)
+		end
+		target.Mode = "Toggle"
+		menu.Paint(true)
 	end)
 	onHold.MouseButton1Click:Connect(function()
-		if menu.Target then menu.Target.Mode = "Hold"; menu.Paint(true) end
+		local target = menu.Target
+		if not target then return end
+		if target.Held and target.Mode ~= "Hold" then
+			target.Held = nil
+			fire(target.OnRelease)
+		end
+		target.Mode = "Hold"
+		menu.Paint(true)
 	end)
 	reset.MouseButton1Click:Connect(function()
 		if menu.Target then menu.Target:Set(nil) end
 		self:ClosePopup()
 	end)
+	menu.First = onToggle
 	self.KeybindMenu = menu
 end
 
@@ -2750,6 +2800,10 @@ function Window:SetVisible(visible)
 			end,
 		})
 		self.Fader:Show()
+		local usingPad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		if (usingPad or GuiService:IsTenFootInterface()) and self.CurrentTab then
+			GuiService.SelectedObject = self.CurrentTab.Button
+		end
 	else
 		animate(self.Scale, "Scale", 0.97 * UiScale, "Fast")
 		self.Fader:Hide()
@@ -3217,6 +3271,12 @@ function Window:Destroy()
 	if self.Destroyed then return end
 	pcall(Persistence.Save, self)
 	self.Destroyed = true
+	for _, object in self.Binds do
+		if object.Held then
+			object.Held = nil
+			fire(object.OnRelease)
+		end
+	end
 	for connection in Drags do connection:Disconnect() end
 	table.clear(Drags)
 	for _, connection in self.Connections do connection:Disconnect() end
@@ -3648,6 +3708,7 @@ function Blossom.new(options)
 		ThemeRows = {}, HotkeyEntries = {}, HotkeyOrder = {}, NotifyStack = {}, Connections = {}, Jobs = {}, Moved = {}, PendingThemeKeys = {}, FlagOwners = {},
 		ThemeClock = 0, SidebarY = Metrics.FirstCategory, SidebarHasTabs = false, SidebarAfterCategory = false,
 		Visible = true, ThemeName = themeName, MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
+		GamepadMenuKey = options.GamepadMenuKey or Enum.KeyCode.ButtonR3, Adjusters = {},
 		FontName = fontName, CasingName = "Normal", WeightName = "SemiBold", Loaded = {},
 		LastPopupTime = 0, DropdownClosedAt = 0, Streamer = false, Masks = {}, StreamerHooks = {},
 	}, Window)
@@ -3671,7 +3732,7 @@ function Blossom.new(options)
 	addShadow(root, "Large")
 	win.Root = root
 	win.Fader = newFader(holder)
-	win.ModalButton = new("TextButton", { Modal = true, Size = Offset(1, 1) }, holder)
+	win.ModalButton = new("TextButton", { Modal = true, Size = Offset(1, 1), Selectable = false }, holder)
 
 	local sidebar = new("Frame", { Size = Dim2(0, Metrics.SidebarW, 1, 0) }, root)
 	win.Sidebar = sidebar
@@ -3740,6 +3801,8 @@ function Blossom.new(options)
 			local isMouse = input.UserInputType == Enum.UserInputType.MouseButton2 or input.UserInputType == Enum.UserInputType.MouseButton3
 			local isPad = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
 				and (string.sub(input.KeyCode.Name, 1, 6) == "Button" or string.sub(input.KeyCode.Name, 1, 4) == "DPad")
+			-- Typing in chat or a text box must not become the bind.
+			if isKey and UserInputService:GetFocusedTextBox() then return end
 			-- The A press that selected the chip must not become the bind.
 			if isPad and input.KeyCode == Enum.KeyCode.ButtonA and os.clock() - win.ListenStart < 0.15 then return end
 			if isPad then win.SwallowKey = input.KeyCode end
@@ -3764,6 +3827,8 @@ function Blossom.new(options)
 		end
 		local isPadInput = string.sub(input.UserInputType.Name, 1, 7) == "Gamepad"
 		if processed and not isPadInput then return end
+		-- Controller input isn't reliably marked as processed, so check for the Roblox menu.
+		if isPadInput and GuiService.MenuIsOpen then return end
 		local selected = isPadInput and win.Visible and GuiService.SelectedObject
 		if selected and not selected:IsDescendantOf(win.Screen) then selected = nil end
 		if selected then
@@ -3772,17 +3837,24 @@ function Blossom.new(options)
 				for _, object in win.Binds do
 					if object.Button == selected then
 						win:OpenKeybindMenu(object.Chip, object)
+						GuiService.SelectedObject = win.KeybindMenu.First
 						return
 					end
 				end
-			elseif input.KeyCode == Enum.KeyCode.ButtonB and win.ActivePopup then
-				win:ClosePopup()
-				return
+				for _, object in win.Binds do
+					if object.Button == selected then return end
+				end
+			elseif input.KeyCode == Enum.KeyCode.ButtonB then
+				if win.Search.Open then win:CloseSearch() return end
+				if win.OpenDropdown then win.OpenDropdown:Toggle(false) return end
+				if win.ActivePopup then win:ClosePopup() return end
 			end
+			local adjust = win.Adjusters[selected]
+			if adjust and adjust(input.KeyCode) then return end
 		end
-		if input.KeyCode == win.MenuKey or input.UserInputType == win.MenuKey then win:Toggle() end
+		if input.KeyCode == win.MenuKey or input.UserInputType == win.MenuKey or input.KeyCode == win.GamepadMenuKey then win:Toggle() end
 		-- Pressing A to click something in the menu shouldn't also fire a bind on A.
-		if selected and input.KeyCode == Enum.KeyCode.ButtonA then return end
+		if selected and (input.KeyCode == Enum.KeyCode.ButtonA or string.sub(input.KeyCode.Name, 1, 4) == "DPad") then return end
 		for _, object in win.Binds do
 			if object.Key and (object.Key == input.KeyCode or object.Key == input.UserInputType) then
 				object.Held = object.Key
@@ -3793,6 +3865,18 @@ function Blossom.new(options)
 
 	-- Alt-tabbing while holding a key would otherwise leave a Hold bind stuck on.
 	table.insert(win.Connections, UserInputService.WindowFocusReleased:Connect(function()
+		win.SwallowKey = nil
+		for _, object in win.Binds do
+			if object.Held then
+				object.Held = nil
+				fire(object.OnRelease)
+			end
+		end
+	end))
+
+	-- The Roblox menu can eat the release of the button that was just bound.
+	table.insert(win.Connections, GuiService.MenuOpened:Connect(function()
+		win.SwallowKey = nil
 		for _, object in win.Binds do
 			if object.Held then
 				object.Held = nil
@@ -3803,7 +3887,10 @@ function Blossom.new(options)
 
 	table.insert(win.Connections, UserInputService.InputEnded:Connect(function(input)
 		if win.SwallowKey and input.KeyCode == win.SwallowKey then
-			task.delay(0.1, function() win.SwallowKey = nil end)
+			local swallowed = win.SwallowKey
+			task.delay(0.1, function()
+				if win.SwallowKey == swallowed then win.SwallowKey = nil end
+			end)
 		end
 		for _, object in win.Binds do
 			-- Only release what was actually pressed (not keys typed into a box or just bound).
